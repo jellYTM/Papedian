@@ -14,7 +14,7 @@ import {
 
 // Remember to rename these classes and interfaces!
 
-export default class MyPlugin extends Plugin {
+export default class Papedian extends Plugin {
 	settings!: MyPluginSettings;
 
 	async onload() {

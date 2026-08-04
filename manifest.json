@@ -1,6 +1,6 @@
 {
-	"id": "sample-plugin",
-	"name": "Sample Plugin",
+	"id": "papedian",
+	"name": "Papedian - Paper Obsidian Vault",
 	"version": "1.0.0",
 	"minAppVersion": "1.0.0",
 	"description": "Demonstrates some of the capabilities of the Obsidian API.",
