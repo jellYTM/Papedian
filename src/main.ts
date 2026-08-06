@@ -1,10 +1,17 @@
 import {
+	App,
 	Editor,
+	FuzzyMatch,
+	FuzzySuggestModal,
 	MarkdownView,
 	MarkdownFileInfo,
 	Modal,
 	Notice,
 	Plugin,
+	renderResults,
+	Setting,
+	Vault,
+	TFile
 } from 'obsidian';
 import {
 	DEFAULT_SETTINGS,
@@ -12,73 +19,62 @@ import {
 	SampleSettingTab,
 } from './settings';
 
-// Remember to rename these classes and interfaces!
-
 export default class Papedian extends Plugin {
 	settings!: MyPluginSettings;
 
 	async onload() {
 		await this.loadSettings();
 
-		// This creates an icon in the left ribbon.
-		this.addRibbonIcon('dice', 'Sample', (_evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
-		});
-
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status bar text');
-
 		// This adds a simple command that can be triggered anywhere
 		this.addCommand({
-			id: 'open-modal-simple',
-			name: 'Open modal (simple)',
+			id: 'make-new-directory',
+			name: 'Make new directory',
 			callback: () => {
-				new SampleModal(this.app).open();
-			},
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'replace-selected',
-			name: 'Replace selected content',
-			editorCallback: (
-				editor: Editor,
-				_ctx: MarkdownView | MarkdownFileInfo,
-			) => {
-				editor.replaceSelection('Sample editor command');
-			},
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-modal-complex',
-			name: 'Open modal (complex)',
-			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView =
-					this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
-					if (!checking) {
-						new SampleModal(this.app).open();
+				new FileSelectModal(this.app, async (file) => {
+					const name = file.name
+					const basename = file.basename
+
+					new Notice(`Accept ${name}`)
+
+					// 02_assets/00_template_directoryをコピー
+					const targetFolder = this.app.vault.getAbstractFileByPath("02_assets/00_template_directory");
+					if (targetFolder) {
+						await this.app.vault.copy(targetFolder, `02_assets/${basename}`)
+					} else {
+						new Notice("02_assets/00_template_directoryが存在しません")
 					}
 
-					// This command will only show up in Command Palette when the check function returns true
-					return true;
-				}
-				return false;
+					// translateファイルのリネーム
+					const translateFile = this.app.vault.getAbstractFileByPath(`02_assets/${basename}/(translate).md`);
+					if (translateFile) {
+						this.app.fileManager.renameFile(translateFile, `02_assets/${basename}/(translate)${basename}.md`)
+					} else {
+						new Notice(`02_assets/${basename}/(translate).mdが存在しません。`)
+					}
+
+					// 00_inbox内の論文ファイルを02_assets/${name}下に移動
+					const paperFile = this.app.vault.getAbstractFileByPath(`00_inbox/${name}`);
+					if (paperFile) {
+						this.app.fileManager.renameFile(paperFile, `02_assets/${basename}/${name}`)
+					} else {
+						new Notice(`00_inbox/${name}が存在しません。`)
+					}
+
+					// 99_templates/meta_template.mdを01_meta/(meta)${name}にコピー・リネーム
+					const metaFile = this.app.vault.getAbstractFileByPath("99_templates/meta_template.md");
+					
+					if (metaFile) {
+						await this.app.vault.copy(metaFile, `01_meta/(meta)${basename}.md`)
+					} else {
+						new Notice("99_templates/meta_template.mdが存在しません。")
+					}
+
+				}).open();
 			},
 		});
 
 		// This adds a settings tab so the user can configure various aspects of the plugin
 		this.addSettingTab(new SampleSettingTab(this.app, this));
-
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(activeDocument, 'click', (_evt: MouseEvent) => {
-			new Notice('Click');
-		});
 
 		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
 		this.registerInterval(
@@ -101,14 +97,39 @@ export default class Papedian extends Plugin {
 	}
 }
 
-class SampleModal extends Modal {
-	onOpen() {
-		const { contentEl } = this;
-		contentEl.setText('Woah!');
-	}
+class FileSelectModal extends FuzzySuggestModal<TFile> {
+	onSubmit: (item: TFile) => void;
 
-	onClose() {
-		const { contentEl } = this;
-		contentEl.empty();
+    constructor(app: App, onSubmit: (item: TFile) => void) {
+        super(app);
+        this.onSubmit = onSubmit;
+    }
+
+	getItemText(item: TFile): string {  	
+        return item.name;  
+    }  
+  
+    getItems(): TFile[] {  
+		const allFiles = this.app.vault.getFiles();
+
+		const inboxFiles = allFiles.filter(file => {
+			const isInInbox = file.path.startsWith("00_inbox/");
+			return isInInbox
+		});
+
+		return inboxFiles
 	}
+  
+    renderSuggestion(match: FuzzyMatch<TFile>, el: HTMLElement) {  
+       const titleEl = el.createDiv();  
+       renderResults(titleEl, match.item.name, match.match);  
+
+       const authorEl = el.createEl('small');  
+       const offset = -(match.item.path.length + 1);  
+       renderResults(authorEl, match.item.path, match.match, offset);  
+    }  
+  
+    onChooseItem(file: TFile, evt: MouseEvent | KeyboardEvent) {  
+       this.onSubmit(file)
+    }
 }
