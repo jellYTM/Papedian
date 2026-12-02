@@ -1,9 +1,9 @@
-import tseslint from 'typescript-eslint';
+import js from '@eslint/js';
 import obsidianmd from 'eslint-plugin-obsidianmd';
 import globals from 'globals';
-import { globalIgnores } from 'eslint/config';
+import { defineConfig, globalIgnores } from 'eslint/config';
 
-export default tseslint.config(
+export default defineConfig(
 	globalIgnores([
 		'node_modules',
 		'dist',
@@ -16,6 +16,8 @@ export default tseslint.config(
 		'tsconfig.json',
 	]),
 	{
+		ignores: ['tests/**/*.mjs'],
+		extends: obsidianmd.configs.recommended,
 		languageOptions: {
 			globals: {
 				...globals.browser,
@@ -29,5 +31,15 @@ export default tseslint.config(
 			},
 		},
 	},
-	...obsidianmd.configs.recommended,
+	{
+		files: ['src/**/*.ts'],
+		rules: {
+			'obsidianmd/ui/sentence-case': ['error', { brands: ['Crossref', 'Papedian'], acronyms: ['DOI', 'PDF'] }],
+		},
+	},
+	{
+		files: ['tests/**/*.mjs'],
+		extends: [js.configs.recommended],
+		languageOptions: { globals: globals.node },
+	},
 );

@@ -1,17 +1,30 @@
-# Obsidian Sample Plugin
+# Papedian
 
-This is a sample plugin for Obsidian (https://obsidian.md).
+Obsidian のコマンドパレットで **Make new directory** を選び、`00_inbox/` 配下の論文をパスで選択します。
 
-This project uses TypeScript to provide type checking and documentation.
-The repo depends on the latest plugin API (obsidian.d.ts) in TypeScript Definition format, which contains TSDoc comments describing what it does.
+事前に `02_assets/00_template_directory/(translate).md`、`99_templates/meta_template.md`、保存先の `01_meta/` を用意してください。
 
-This sample plugin demonstrates some of the basic functionality the plugin API can do.
+たとえば `00_inbox/未読/A.pdf` を選ぶと、テンプレート一式が `02_assets/A/` に複製されます。翻訳用ノートは `(translate)A.md`、メタノートは `01_meta/(meta)A.md` です。両方の準備が済んでから原本を `02_assets/A/A.pdf` に移動します。
 
-- Adds a ribbon icon, which shows a Notice when clicked.
-- Adds a command "Open modal (simple)" which opens a Modal.
-- Adds a plugin setting tab to the settings page.
-- Registers a global click event and outputs a Notice on click.
-- Registers a global interval which logs 'setInterval' to the console.
+保存先がすでにある場合は取り込みを中止します。失敗時は通知で原因を確認し、解消してから再実行してください。後片付けできなかった場合は確認が必要なパスも表示します。
+
+## 書誌情報を補完する
+
+Obsidian 1.5.7 以降で **設定 → Papedian → Crossref から書誌情報を取得** を有効にすると、取り込み後に書誌情報の確認画面が開きます。既存の論文では `01_meta/` のメタノートを開き、コマンドパレットから **論文の書誌情報を取得** を選んでください。
+
+メタノートの `Doi` を優先し、空欄なら原本 PDF の文書情報と先頭ページから候補を探します。原本はテンプレートの **Source** リンク、または取り込み先の同名 PDF から特定します。候補が複数ある場合は選択でき、スキャン PDF などから見つからない場合は DOI を入力できます。取得したタイトルと著者を確認して **空欄に反映** を選ぶと、`title`、`author`、`year`、`journal`、`Doi` の空欄が埋まります。
+
+外部照会は初期状態で無効です。有効にすると書誌情報の取得時に DOI が Crossref に送られ、先方に照会した論文と接続元 IP アドレスが伝わります。PDF の解析は端末内で行います。照会失敗時も取り込み済みの原本とメタノートは利用できます。[Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
+
+## 参考文献をグラフにつなぐ
+
+`01_meta/` の引用元ノートで **参考文献を取り込む** を実行します。Crossref の設定が有効なら、そのノートの DOI を照会して候補を表示します。取得できない文献は1行1件で貼り付けて **候補に追加** を選びます。Gemini などへの指示例は「参考文献を掲載順に、文献番号｜引用文字列｜DOI の形式で転記してください。記載のない DOI は空欄にしてください」です。貼り付けはオフラインでも使えます。
+
+件数を確認して反映すると、引用元の `# References` に内部リンクと引用情報を追加します。同じ DOI のメタノートがあれば再利用し、未登録なら未作成リンクだけを追加します。グラフ設定で **既存のファイルのみ** をオフにすると未作成リンクも表示されます。同じ DOI は複数の論文から同じノードを指し、後からその DOI がメタノートに登録されると、一致するノートが1件の場合に自動でリンク先を更新します。
+
+DOI のない文献では引用文字列を使って未作成リンクをまとめます。**既存ノートを選ぶ** で手動で結び付けたり、**未所蔵にする** で読書メモ用の実ノートを作ったりできます。以前に作成した未所蔵ノートも引き続き利用できます。
+
+後から PDF を入手したら、未所蔵ノートで **未所蔵ノートに原本を取り込む** を選びます。通常の取り込みでも PDF の DOI 候補と未所蔵ノートが一意に一致すれば、そのノートを使います。どちらも元の引用リンクを維持します。
 
 ## First time developing plugins?
 
