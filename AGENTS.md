@@ -1,269 +1,63 @@
-# Obsidian community plugin
+# Papedian 開発ガイド
 
-## Project overview
+Papedian は論文原本・メタノート・翻訳ノートを整理し、引用を Obsidian のグラフにつなぐコミュニティプラグイン。リポジトリの範囲はプラグインディレクトリで、保管庫の論文・テンプレートは別管理。利用者向けの操作手順は README.md にある。
 
-- Target: Obsidian Community Plugin (TypeScript → bundled JavaScript).
-- Entry point: `src/main.ts` compiled to `main.js` and loaded by Obsidian.
-- Required release artifacts: `main.js`, `manifest.json`, and optional `styles.css`.
+## 別端末で再開する
 
-## Environment & tooling
+保管庫の `.obsidian/plugins/` で初回は `git clone https://github.com/jellYTM/Papedian.git` を実行し、Papedian フォルダを開く。既存の clone では `git status --short --branch` で作業中の変更を確認する。別端末に届くのはコミットしてリモートに push した変更まで。新規の TypeScript ファイルやテストもコミット対象に含める。
 
-- Node.js: use current LTS (Node 18+ recommended).
-- **Package manager: npm** (required for this sample - `package.json` defines npm scripts and dependencies).
-- **Bundler: esbuild** (required for this sample - `esbuild.config.mjs` and build scripts depend on it). Alternative bundlers like Rollup or webpack are acceptable for other projects if they bundle all external dependencies into `main.js`.
-- Types: `obsidian` type definitions.
+Node.js 24 と同梱の npm を使う（Windows の nvm 環境でも `npm` でよい）。リポジトリ直下で以下を実行する。
 
-**Note**: This sample project has specific technical dependencies on npm and esbuild. If you're creating a plugin from scratch, you can choose different tools, but you'll need to replace the build configuration accordingly.
-
-### Install
-
-```bash
-npm install
-```
-
-### Dev (watch)
-
-```bash
-npm run dev
-```
-
-### Production build
-
-```bash
+```sh
+npm ci
+npm test
+npm run lint
 npm run build
 ```
 
-## Linting
+`npm run dev` でビルドを監視できる。Obsidian はプラグイン直下の `main.js` を読み込むため、pull 後も再ビルドし、**設定 → コミュニティプラグイン**で Papedian を再読み込みする。保管庫の外で開発した場合はビルドした main.js、manifest.json、styles.css をテスト保管庫のプラグインフォルダへ配置する。
 
-- ESLint is preconfigured with `eslint-plugin-obsidianmd` for Obsidian-specific rules.
-- Run `npm run lint` to lint the project.
-- A GitHub Action automatically lints every commit on all branches.
+Git で共有するのは src/、tests/、ドキュメント、manifest.json、versions.json、styles.css、package.json、package-lock.json、ビルド・lint・CI 設定。main.js、node_modules/、ソースマップ、IDE のローカルファイル、Obsidian の設定 data.json は .gitignore の対象。各端末で Crossref の利用設定を確認する。
 
-## File & folder conventions
+## 保管庫の構成と取り込み
 
-- **Organize code into multiple files**: Split functionality across separate modules rather than putting everything in `main.ts`.
-- Source lives in `src/`. Keep `main.ts` small and focused on plugin lifecycle (loading, unloading, registering commands).
-- **Example file structure**:
-    ```
-    src/
-      main.ts           # Plugin entry point, lifecycle management
-      settings.ts       # Settings interface and defaults
-      commands/         # Command implementations
-        command1.ts
-        command2.ts
-      ui/              # UI components, modals, views
-        modal.ts
-        view.ts
-      utils/           # Utility functions, helpers
-        helpers.ts
-        constants.ts
-      types.ts         # TypeScript interfaces and types
-    ```
-- **Do not commit build artifacts**: Never commit `node_modules/`, `main.js`, or other generated files to version control.
-- Keep the plugin small. Avoid large dependencies. Prefer browser-compatible packages.
-- Generated output should be placed at the plugin root or `dist/` depending on your build setup. Release artifacts must end up at the top level of the plugin folder in the vault (`main.js`, `manifest.json`, `styles.css`).
-
-## Manifest rules (`manifest.json`)
-
-- Must include (non-exhaustive):
-    - `id` (plugin ID; for local dev it should match the folder name)
-    - `name`
-    - `version` (Semantic Versioning `x.y.z`)
-    - `minAppVersion`
-    - `description`
-    - `isDesktopOnly` (boolean)
-    - Optional: `author`, `authorUrl`, `fundingUrl` (string or map)
-- Never change `id` after release. Treat it as stable API.
-- Keep `minAppVersion` accurate when using newer APIs.
-- Canonical requirements are coded here: https://github.com/obsidianmd/obsidian-releases/blob/master/.github/workflows/validate-plugin-entry.yml
-
-## Testing
-
-- Manual install for testing: copy `main.js`, `manifest.json`, `styles.css` (if any) to:
-    ```
-    <Vault>/.obsidian/plugins/<plugin-id>/
-    ```
-- Reload Obsidian and enable the plugin in **Settings → Community plugins**.
-
-## Commands & settings
-
-- Any user-facing commands should be added via `this.addCommand(...)`.
-- If the plugin has configuration, provide a settings tab and sensible defaults.
-- Persist settings using `this.loadData()` / `this.saveData()`.
-- Use stable command IDs; avoid renaming once released.
-
-## Versioning & releases
-
-- Bump `version` in `manifest.json` (SemVer) and update `versions.json` to map plugin version → minimum app version.
-- Create a GitHub release whose tag exactly matches `manifest.json`'s `version`. Do not use a leading `v`.
-- Attach `manifest.json`, `main.js`, and `styles.css` (if present) to the release as individual assets.
-- After the initial release, follow the process to add/update your plugin in the community catalog as required.
-
-## Security, privacy, and compliance
-
-Follow Obsidian's **Developer Policies** and **Plugin Guidelines**. In particular:
-
-- Default to local/offline operation. Only make network requests when essential to the feature.
-- No hidden telemetry. If you collect optional analytics or call third-party services, require explicit opt-in and document clearly in `README.md` and in settings.
-- Never execute remote code, fetch and eval scripts, or auto-update plugin code outside of normal releases.
-- Minimize scope: read/write only what's necessary inside the vault. Do not access files outside the vault.
-- Clearly disclose any external services used, data sent, and risks.
-- Respect user privacy. Do not collect vault contents, filenames, or personal information unless absolutely necessary and explicitly consented.
-- Avoid deceptive patterns, ads, or spammy notifications.
-- Register and clean up all DOM, app, and interval listeners using the provided `register*` helpers so the plugin unloads safely.
-
-## UX & copy guidelines (for UI text, commands, settings)
-
-- Prefer sentence case for headings, buttons, and titles.
-- Use clear, action-oriented imperatives in step-by-step copy.
-- Use **bold** to indicate literal UI labels. Prefer "select" for interactions.
-- Use arrow notation for navigation: **Settings → Community plugins**.
-- Keep in-app strings short, consistent, and free of jargon.
-
-## Performance
-
-- Keep startup light. Defer heavy work until needed.
-- Avoid long-running tasks during `onload`; use lazy initialization.
-- Batch disk access and avoid excessive vault scans.
-- Debounce/throttle expensive operations in response to file system events.
-
-## Coding conventions
-
-- TypeScript with `"strict": true` preferred.
-- **Keep `main.ts` minimal**: Focus only on plugin lifecycle (onload, onunload, addCommand calls). Delegate all feature logic to separate modules.
-- **Split large files**: If any file exceeds ~200-300 lines, consider breaking it into smaller, focused modules.
-- **Use clear module boundaries**: Each file should have a single, well-defined responsibility.
-- Bundle everything into `main.js` (no unbundled runtime deps).
-- Avoid Node/Electron APIs if you want mobile compatibility; set `isDesktopOnly` accordingly.
-- Prefer `async/await` over promise chains; handle errors gracefully.
-
-## Mobile
-
-- Where feasible, test on iOS and Android.
-- Don't assume desktop-only behavior unless `isDesktopOnly` is `true`.
-- Avoid large in-memory structures; be mindful of memory and storage constraints.
-
-## Agent do/don't
-
-**Do**
-
-- Add commands with stable IDs (don't rename once released).
-- Provide defaults and validation in settings.
-- Write idempotent code paths so reload/unload doesn't leak listeners or intervals.
-- Use `this.register*` helpers for everything that needs cleanup.
-
-**Don't**
-
-- Introduce network calls without an obvious user-facing reason and documentation.
-- Ship features that require cloud services without clear disclosure and explicit opt-in.
-- Store or transmit vault contents unless essential and consented.
-
-## Common tasks
-
-### Organize code across multiple files
-
-**main.ts** (minimal, lifecycle only):
-
-```ts
-import { Plugin } from 'obsidian';
-import { MySettings, DEFAULT_SETTINGS } from './settings';
-import { registerCommands } from './commands';
-
-export default class MyPlugin extends Plugin {
-	settings!: MySettings;
-
-	async onload() {
-		this.settings = Object.assign(
-			{},
-			DEFAULT_SETTINGS,
-			(await this.loadData()) as Partial<MySettings>,
-		);
-		registerCommands(this);
-	}
-}
+```text
+00_inbox/                                     取り込み元。サブフォルダも対象
+01_meta/(meta)<保存名>.md                     論文の書誌情報、読書メモ、引用元ノート
+02_assets/00_template_directory/(translate).md
+02_assets/<保存名>/<保存名>.pdf               取り込み後の原本（PDF の例）
+02_assets/<保存名>/(translate)<保存名>.md     翻訳先
+99_templates/meta_template.md                 メタノートの雛形
 ```
 
-**settings.ts**:
+- **Make new directory**（`make-new-directory`）で選んだ TFile をパスで扱う。テンプレートと保存先を検証し、テンプレートの子ファイル・空フォルダも複製する。メタノートと翻訳ノートの準備後に原本を移動する。衝突・同時実行・失敗後の再試行で原本、既存ノート、処理中の手編集を保護する。
+- 保存名は拡張子を除いた原本名から作る。日本語、空白、括弧などを残し、Windows の禁止文字や内部リンクと衝突する記号、先頭のドット、末尾の空白・ドットを除く。Windows 予約名には先頭にアンダースコアを付ける。上限は64 UTF-16単位。Windows の絶対パスが取得できる場合は、翻訳先のパスが259単位以内に収まるよう末尾をさらに短縮する。取り込み先が既存なら中断する。改名時は元のファイル名を `original_filename` に保持する。古い保存先や引用先を一括改名しない。
+- 新規取り込み時に YAML 直下の `# Links` の `- Source:` と `- Translation:` を自動記入する。**原本と翻訳ノートのリンクを補完**（`repair-paper-links`）は既存ノート向け。原本・翻訳先を特定し、空欄だけを補う。手入力リンクや本文を維持する。
 
-```ts
-export interface MySettings {
-	enabled: boolean;
-	apiKey: string;
-}
+## 書誌情報と参考文献
 
-export const DEFAULT_SETTINGS: MySettings = {
-	enabled: true,
-	apiKey: '',
-};
-```
+- **論文の書誌情報を取得**（`fetch-paper-metadata`）。設定 `crossrefEnabled` は初期値 false。有効時は新規取り込み後にも確認画面を開く。メタノートの DOI を優先し、空なら原本 PDF の文書情報と先頭ページを端末内で読む。候補選択・手入力に対応する。Crossref に送るのは DOI。取得結果の確認後、`title`、`author`、`year`、`journal`、`Doi` の空欄だけを更新する。手入力や照会中の変更を守り、通信失敗が原本取り込みを取り消さないようにする。
+- **参考文献を取り込む**（`import-paper-references`）。Crossref の参考文献配列と手動貼り付け（1行1件、文献番号｜引用文字列｜DOI）を受け付ける。貼り付けはオフラインで利用可能。API から0件返っても「論文に引用がない」とは判定できない。
+- 確認後、引用する側のメタノートの `# References` に内部リンクを記録する。照合には正規化した DOI、なければ正規化した引用文字列を使う。同じ DOI の実ノートが一意ならそこにリンクする。既定は未作成リンクで、**既存ノートを選ぶ**・**未所蔵にする** は手動選択。グラフで未作成ノードを見るには **既存のファイルのみ** をオフにする。
+- 未作成リンクは `01_meta/(ref)…` と識別用 HTML コメントを使う。再取り込み時の重複防止、後から実ノートを特定できた場合のリンク更新、旧形式の行との互換性を維持する。**未所蔵ノートに原本を取り込む**（`attach-unowned-paper`）は明示的に作ったノートを再利用する。通常の取り込みでも PDF の DOI と未所蔵ノートが一意に一致すれば再利用する。
+- **今後の開発**。翻訳先 Markdown の作成・リンクは実装済み。Gemini／Codex によるワンクリック翻訳は未実装。DOI のない文献のタイトル・著者・年による候補提示も未実装で、現状は手動選択が可能。
 
-**commands/index.ts**:
+## コードの入口
 
-```ts
-import { Plugin } from 'obsidian';
-import { doSomething } from './my-command';
+| 対象 | ファイル |
+|---|---|
+| ライフサイクル、コマンド登録、設定 | src/main.ts、src/settings.ts |
+| 原本の選択、取り込み、ロールバック | src/inbox-picker.ts、src/import-paper.ts |
+| 保存名、Links 欄の生成・補完 | src/paper-files.ts、src/repair-paper-links.ts |
+| DOI 判定、PDF 抽出、API、プロパティ更新、確認画面 | src/metadata/{doi,pdf,crossref,note,modal}.ts |
+| 引用の取り込み、描画、照合、未所蔵ノートへの追加 | src/references/{citation,modal,section,unresolved,holding}.ts |
+| 模擬保管庫での回帰テスト | tests/import-paper.test.mjs、tests/metadata.test.mjs、tests/references.test.mjs |
 
-export function registerCommands(plugin: Plugin) {
-	plugin.addCommand({
-		id: 'do-something',
-		name: 'Do something',
-		callback: () => doSomething(plugin),
-	});
-}
-```
+## 実装・検証・リリース
 
-### Add a command
-
-```ts
-this.addCommand({
-	id: 'your-command-id',
-	name: 'Do the thing',
-	callback: () => this.doTheThing(),
-});
-```
-
-### Persist settings
-
-```ts
-interface MySettings { enabled: boolean }
-const DEFAULT_SETTINGS: MySettings = { enabled: true };
-
-async onload() {
-  this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<MySettings>);
-  await this.saveData(this.settings);
-}
-```
-
-### Register listeners safely
-
-```ts
-this.registerEvent(
-	this.app.workspace.on('file-open', (f) => {
-		/* ... */
-	}),
-);
-this.registerDomEvent(activeWindow, 'resize', () => {
-	/* ... */
-});
-this.registerInterval(
-	window.setInterval(() => {
-		/* ... */
-	}, 1000),
-);
-```
-
-## Troubleshooting
-
-- Plugin doesn't load after build: ensure `main.js` and `manifest.json` are at the top level of the plugin folder under `<Vault>/.obsidian/plugins/<plugin-id>/`.
-- Build issues: if `main.js` is missing, run `npm run build` or `npm run dev` to compile your TypeScript source code.
-- Commands not appearing: verify `addCommand` runs after `onload` and IDs are unique.
-- Settings not persisting: ensure `loadData`/`saveData` are awaited and you re-render the UI after changes.
-- Mobile-only issues: confirm you're not using desktop-only APIs; check `isDesktopOnly` and adjust.
-
-## References
-
-- Obsidian sample plugin: https://github.com/obsidianmd/obsidian-sample-plugin
-- API documentation: https://docs.obsidian.md
-- Developer policies: https://docs.obsidian.md/Developer+policies
-- Plugin guidelines: https://docs.obsidian.md/Plugins/Releasing/Plugin+guidelines
-- Style guide: https://help.obsidian.md/style-guide
+- TypeScript strict、Obsidian の型定義、npm、esbuild を使用する。main.ts はライフサイクルとコマンド登録に集中させ、機能ごとに分割する。200〜300行を超えるファイルは責務を見直す。小さくブラウザ互換の依存を優先し、実行時依存は main.js にバンドルする。
+- コマンド ID とプラグイン ID `papedian` は安定させる。設定は loadData/saveData と設定タブで扱う。現在の minAppVersion は 1.0.0。書誌情報・参考文献の操作には 1.5.7 以降が必要。新 API には必要なバージョンのガードを設ける。isDesktopOnly は false。モバイルで使えない API や大量メモリ消費に注意し、可能なら iOS・Android でも確認する。
+- 起動時の重い処理や過剰な全保管庫走査を避ける。イベント・DOM・タイマーは register 系 API で解除し、非同期処理の失敗・再実行・アンロードを扱う。
+- 保管庫内の必要なデータだけを扱い、既定はオフライン。外部サービスの追加時は送信内容・リスクを README と設定に明記し、明示的な同意を得る。隠れたテレメトリ、リモートコード実行、独自の自動更新を導入しない。UI は短く操作が分かる文言にし、英語は sentence case とする。
+- 上記の自動テストに加え、テスト保管庫ではサブフォルダの同名原本、長い日本語名、短縮後の衝突、失敗後の再試行、Source と Translation のクリックを確認する。引用では2本の論文が同じ未作成ノードを指すこと、後から所蔵ノートへ結び直されることを確認する。模擬テストと実機確認は区別して報告する。
+- CI は push／PR で Node.js 20・22・24 によるビルド、テスト、lint を実行する。リリース時は manifest.json の SemVer と versions.json の最低対応版を揃え、先頭に v を付けずバージョンと一致するタグを使う。タグ push のワークフローは Node.js 24 でビルドし、main.js、manifest.json、styles.css（存在時）を個別添付したドラフトリリースを作る。公開時は Obsidian の開発者ポリシーとコミュニティカタログの指針に従う。

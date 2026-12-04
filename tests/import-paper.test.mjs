@@ -23,7 +23,11 @@ const js = ts.transpileModule(source, {
 	compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
 }).outputText;
 const importerModule = {};
+const paperFiles = {};
+const helpers = readFileSync(new URL('../src/paper-files.ts', import.meta.url), 'utf8');
+compileFunction(ts.transpileModule(helpers, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText, ['exports'])(paperFiles);
 compileFunction(js, ['exports', 'require'])(importerModule, id => {
+	if (id === './paper-files') return paperFiles;
 	assert.equal(id, 'obsidian');
 	return { TFile, TFolder };
 });
@@ -74,6 +78,8 @@ function fixture() {
 		},
 		createFolder: async path => put(new TFolder(path)),
 		readBinary: async file => file.data,
+		read: async file => file.data.toString(),
+		create: (path, content) => vault.createBinary(path, Buffer.from(content)),
 		createBinary: async (path, data) => {
 			const file = put(new TFile(path));
 			file.data = Buffer.from(data);
@@ -105,10 +111,44 @@ test('imports exactly the selected file and copies all template contents', async
 	assert.equal(entries.get(target + '/A.pdf'), paper);
 	assert.equal(entries.get('00_inbox/A.pdf'), otherPaper);
 	assert.ok(!entries.has(original));
-	assert.deepEqual(entries.get(meta).data, entries.get(metaTemplate).data);
+	assert.ok(importedNote.data.toString().includes('- Source: [[02_assets/A/A.pdf]]'));
+	assert.ok(importedNote.data.toString().includes('- Translation: [[02_assets/A/(translate)A.md]]'));
 	for (const [from, to] of [['(translate).md', '(translate)A.md'], ['attachments/example.png', 'attachments/example.png']]) {
 		assert.deepEqual(entries.get(target + '/' + to).data, entries.get(template + '/' + from).data);
 	}
+});
+
+test('long titles retain a readable prefix and conflicting truncations preserve both originals', async () => {
+	const { importer, addFile, entries } = fixture();
+	const base = 'Very long title # '.repeat(20) + 'part';
+	const note = await importer.run(addFile('00_inbox/' + base + '.pdf'));
+	const stem = paperFiles.storageStem(base);
+	assert.equal(stem, base.replaceAll('#', '').slice(0, 64).trimEnd());
+	const second = addFile('00_inbox/' + base + '2.pdf');
+	await assert.rejects(importer.run(second), /すでに存在/);
+	assert.equal(entries.get(second.path), second);
+	assert.ok(entries.has('02_assets/' + stem + '/' + stem + '.pdf'));
+	assert.ok(note.data.toString().includes('original_filename: ' + JSON.stringify(base + '.pdf')));
+});
+
+test('Japanese, spaces and punctuation remain readable within the Windows path budget', () => {
+	const { storageStem } = paperFiles;
+	assert.equal(storageStem('細胞応答の解析 (第2版).rev'), '細胞応答の解析 (第2版).rev');
+	assert.equal(storageStem('A:B? <C>'), 'AB C');
+	assert.equal(storageStem('CON.txt'), '_CON.txt');
+	const assets = 'C:\\' + 'a'.repeat(200) + '\\02_assets';
+	const stem = storageStem('論文'.repeat(100), { getFullPath: () => assets });
+	assert.ok(stem.startsWith('論文'));
+	assert.ok((assets + '/' + stem + '/(translate)' + stem + '.md').length <= 259);
+});
+
+test('repair fills only missing Links entries and is idempotent', () => {
+	const text = '---\r\ntitle: test\r\n---\r\n# Links\r\n- Source: [[custom.pdf]]\r\n# Notes\r\n- Translation: [[]]';
+	const fill = content => paperFiles.fillPaperLinks(content, '01_meta/a.md', 'a.pdf', 't.md');
+	const result = fill(text);
+	assert.ok(result.includes('[[custom.pdf]]\r\n- Translation: [[t.md]]'));
+	assert.ok(result.endsWith('# Notes\r\n- Translation: [[]]'));
+	assert.equal(fill(result), result);
 });
 
 test('imports a top-level inbox file with an empty attachments folder', async () => {

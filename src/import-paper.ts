@@ -1,9 +1,10 @@
 import { App, TAbstractFile, TFile, TFolder, Vault } from 'obsidian';
+import { fillPaperLinks, storageStem } from './paper-files';
 
 export const INBOX = '00_inbox';
 export interface ExistingMeta {
 	file: TFile;
-	attach(paper: string, translation: string): Promise<() => Promise<void>>;
+	attach(paper: string, translation: string, originalName?: string): Promise<() => Promise<void>>;
 }
 const META = '01_meta';
 const ASSETS = '02_assets';
@@ -88,21 +89,23 @@ export class PaperImporter {
 	constructor(private readonly app: App, private readonly match?: (file: TFile) => Promise<ExistingMeta | undefined>) {}
 
 	async run(file: TFile, target?: ExistingMeta): Promise<TFile> {
-		const key = file.basename.normalize().toLowerCase();
+		const basename = storageStem(file.basename, this.app.vault.adapter);
+		const key = basename.toLowerCase();
 		if (this.active.has(key)) throw new Error('同じ保存先への取り込みが進行中です。');
 		this.active.add(key);
 		try {
-			return await this.importFile(file, target ?? await this.match?.(file));
+			return await this.importFile(file, basename, target ?? await this.match?.(file));
 		} finally {
 			this.active.delete(key);
 		}
 	}
 
-	private async importFile(file: TFile, target?: ExistingMeta) {
+	private async importFile(file: TFile, basename: string, target?: ExistingMeta) {
 		const { vault, fileManager } = this.app;
 		const sourcePath = file.path;
 		requireSource(vault, file, sourcePath);
-		const { basename, name } = file;
+		const extension = file.name.slice(file.basename.length);
+		const name = basename + (/^\.[a-z0-9]{1,12}$/i.test(extension) || !extension ? extension : '.bin');
 		if (!basename || basename === '.' || basename === '..') throw new Error('原本のファイル名を変更してください。');
 		const folder = `${ASSETS}/${basename}`;
 		const paper = `${folder}/${name}`;
@@ -141,11 +144,16 @@ export class PaperImporter {
 				// A failed link update may still have moved the copied file.
 				if (translation.item.path === translationPath) translation.path = translationPath;
 			}
-			if (!target) await copyItem(vault, metaTemplate, meta, created);
+			if (!target) {
+				const templateText = await vault.read(metaTemplate);
+				const content = fillPaperLinks(templateText, meta, paper, translationPath, name === file.name ? undefined : file.name);
+				await requireUnused(vault, meta);
+				created.push(record(await vault.create(meta, content)));
+			}
 			const metaNote = target?.file ?? vault.getAbstractFileByPath(meta);
 			if (!(metaNote instanceof TFile)) throw new Error(`メタノートを確認できません：${meta}`);
 			await requireUnused(vault, paper);
-			if (target) undo = await target.attach(paper, translationPath);
+			if (target) undo = await target.attach(paper, translationPath, name === file.name ? undefined : file.name);
 			requireSource(vault, file, sourcePath);
 			movingSource = true;
 			await fileManager.renameFile(file, paper);

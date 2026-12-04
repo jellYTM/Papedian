@@ -2,9 +2,10 @@ import { App, requireApiVersion, TFile } from 'obsidian';
 import type { ExistingMeta } from '../import-paper';
 import { isMetaNote, readNoteProperties, storedDoi } from '../metadata/note';
 import { pdfDois } from '../metadata/pdf';
+import { fillPaperLinks } from '../paper-files';
 
 export function existingMeta(app: App, file: TFile, doi?: string): ExistingMeta {
-	return { file, async attach(paper, translation) {
+	return { file, async attach(paper, translation, originalName) {
 		if (requireApiVersion('1.5.7')) {
 			let before = '';
 			const updated = await app.vault.process(file, content => {
@@ -14,11 +15,8 @@ export function existingMeta(app: App, file: TFile, doi?: string): ExistingMeta 
 					throw new Error('未所蔵ノートの Links 欄を確認してください。');
 				}
 				before = content;
-				const link = (path: string) => '[' + path.split('/').pop()?.replace(/[[\]\\]/g, '\\$&') + '](<' +
-					'../'.repeat(file.path.split('/').length - 1) + path.split('/').map(encodeURIComponent).join('/') + '>)';
-				return content.replace(/^status: ['"]?未所蔵['"]?\s*$/m, 'status: unread')
-					.replace(/^- Source: \[\[\]\]/m, () => '- Source: ' + link(paper))
-					.replace(/^- Translation: \[\[\]\]/m, () => '- Translation: ' + link(translation));
+				return fillPaperLinks(content.replace(/^status: ['"]?未所蔵['"]?[ \t]*(?=\r?$)/m, 'status: unread'),
+					file.path, paper, translation, originalName);
 			});
 			return async () => {
 				if (requireApiVersion('1.5.7')) await app.vault.process(file, content => {

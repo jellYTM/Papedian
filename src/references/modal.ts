@@ -4,6 +4,7 @@ import { isMetaNote, readNoteProperties, storedDoi } from '../metadata/note';
 import { Citation, citationKey, crossrefCitations, pastedCitations } from './citation';
 import { addReferenceLines, ReferenceLine } from './section';
 import { unresolvedLink } from './unresolved';
+import { storageStem } from '../paper-files';
 
 class NotePicker extends FuzzySuggestModal<TFile> {
 	constructor(app: App, private source: TFile, private choose: (file: TFile) => void) { super(app); }
@@ -110,7 +111,7 @@ export class ReferenceModal extends Modal {
 				const matches = known.get(key) ?? [];
 				let file = matches[0];
 				if (!file) {
-					const safe = (ref.title || ref.doi || ref.text).replace(/[\\/:*?"<>|#[\]^]/g, '_').slice(0, 100).trim();
+					const safe = storageStem(ref.title || ref.text || ref.doi || '', vault.adapter);
 					const base = '01_meta/(meta)' + safe;
 					let path = base + '.md';
 					let n = 2;

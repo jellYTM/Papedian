@@ -30,13 +30,13 @@ const { pastedCitations, crossrefCitations } = load(new URL('../src/references/c
 test('associating the original preserves the cited path, notes and supports rollback', async t => {
 	t.mock.method(api, 'parseYaml', () => ({ status: '未所蔵', Doi: '10.1234/c' }));
 	const { existingMeta } = load(new URL('../src/references/holding.ts', import.meta.url));
-	const before = '---\nstatus: 未所蔵\n---\n- Source: [[]]\n- Translation: [[]]\n# Notes\nPrivate notes';
+	const before = '---\nstatus: 未所蔵\n---\n# Links\n- Source: [[]]\n- Translation: [[]]\n# Notes\nPrivate notes';
 	const file = new TFile('01_meta/C.md', before);
 	const app = { vault: { process(target, fn) { target.content = fn(target.content); return target.content; } } };
 	const rollback = await existingMeta(app, file, '10.1234/c').attach('02_assets/C/C.pdf', '02_assets/C/T.md');
 	assert.equal(file.path, '01_meta/C.md');
 	assert.match(file.content, /status: unread/);
-	assert.match(file.content, /\.\.\/02_assets\/C\/C.pdf/);
+	assert.ok(file.content.includes('[[02_assets/C/C.pdf]]'));
 	assert.ok(file.content.endsWith('Private notes'));
 	await rollback();
 	assert.equal(file.content, before);

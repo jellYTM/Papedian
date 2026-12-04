@@ -7,6 +7,7 @@ import { isMetaNote } from './metadata/note';
 import { ReferenceModal } from './references/modal';
 import { registerReferenceResolution } from './references/unresolved';
 import { existingMeta, matchHolding } from './references/holding';
+import { repairPaperLinks } from './repair-paper-links';
 
 export default class Papedian extends Plugin {
 	settings!: PapedianSettings;
@@ -38,6 +39,16 @@ export default class Papedian extends Plugin {
 		this.register(() => {
 			active = false;
 			modal?.close();
+		});
+		this.addCommand({
+			id: 'repair-paper-links',
+			name: '原本と翻訳ノートのリンクを補完',
+			checkCallback: checking => {
+				const note = this.app.workspace.getActiveFile();
+				if (!isMetaNote(note)) return false;
+				if (!checking) void repairPaperLinks(this.app, note);
+				return true;
+			},
 		});
 		this.addCommand({
 			id: 'attach-unowned-paper',
