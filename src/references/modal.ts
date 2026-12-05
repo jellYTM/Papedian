@@ -1,10 +1,9 @@
-import { App, FuzzySuggestModal, Modal, Notice, requireApiVersion, Setting, stringifyYaml, TFile } from 'obsidian';
+import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile } from 'obsidian';
 import { lookupRecord } from '../metadata/crossref';
 import { isMetaNote, readNoteProperties, storedDoi } from '../metadata/note';
 import { Citation, citationKey, crossrefCitations, pastedCitations } from './citation';
-import { addReferenceLines, ReferenceLine } from './section';
-import { unresolvedLink } from './unresolved';
-import { storageStem } from '../paper-files';
+import { saveReferences } from './save';
+import { referenceWrites } from './ref-paths';
 
 class NotePicker extends FuzzySuggestModal<TFile> {
 	constructor(app: App, private source: TFile, private choose: (file: TFile) => void) { super(app); }
@@ -14,7 +13,6 @@ class NotePicker extends FuzzySuggestModal<TFile> {
 }
 
 export class ReferenceModal extends Modal {
-	private static saving = new WeakSet<App>();
 	private refs = new Map<string, Citation>();
 	private doi?: string;
 	private closed = false;
@@ -67,66 +65,22 @@ export class ReferenceModal extends Modal {
 				.addButton(b => b.setButtonText('未所蔵にする').onClick(() => { this.targets.set(key, 'create'); this.render(''); }));
 		}
 		new Setting(this.contentEl).addButton(button => button.setButtonText(`${this.refs.size} 件を反映`).setCta().onClick(async () => {
-			if (ReferenceModal.saving.has(this.app)) {
+			if (referenceWrites.has(this.app)) {
 				new Notice('別の参考文献を保存中です。完了後に再試行してください。');
 				return;
 			}
-			ReferenceModal.saving.add(this.app);
+			referenceWrites.add(this.app);
 			this.contentEl.setText('参考文献を保存しています…');
 			try {
 				await this.save();
 				new Notice('参考文献を反映しました。');
 				this.close();
 			} catch (error) { this.render(String(error)); }
-			finally { ReferenceModal.saving.delete(this.app); }
+			finally { referenceWrites.delete(this.app); }
 		}));
 	}
 
-	private async save() {
-		const { vault, fileManager } = this.app;
-		if (!requireApiVersion('1.5.7')) throw new Error('Obsidian の更新が必要です。');
-		const check = (content: string) => {
-			if (!isMetaNote(this.note) || vault.getAbstractFileByPath(this.note.path) !== this.note ||
-				storedDoi(readNoteProperties(content)) !== this.doi) throw new Error('引用元を確認して開き直してください。');
-		};
-		check(await vault.read(this.note));
-		const known = new Map<string, TFile[]>();
-		for (const file of vault.getMarkdownFiles().filter(isMetaNote)) {
-			const props = this.app.metadataCache.getFileCache(file)?.frontmatter ?? readNoteProperties(await vault.cachedRead(file));
-			let doi: string | undefined;
-			try { doi = storedDoi(props); } catch { continue; }
-			const key = doi ?? (typeof props.citation === 'string' ? citationKey({ number: '', text: props.citation }) : undefined);
-			if (key) known.set(key, [...(known.get(key) ?? []), file]);
-		}
-		const rows: ReferenceLine[] = [];
-		for (const ref of this.refs.values()) {
-			if (ref.doi && ref.doi === this.doi) continue;
-			let link: string | undefined;
-			const key = citationKey(ref);
-			const choice = this.targets.get(key);
-			if (choice instanceof TFile) {
-				if (vault.getAbstractFileByPath(choice.path) !== choice) throw new Error('選択したノートを確認してください。');
-				link = fileManager.generateMarkdownLink(choice, this.note.path);
-			} else if (choice === 'create' || known.has(key)) {
-				const matches = known.get(key) ?? [];
-				let file = matches[0];
-				if (!file) {
-					const safe = storageStem(ref.title || ref.text || ref.doi || '', vault.adapter);
-					const base = '01_meta/(meta)' + safe;
-					let path = base + '.md';
-					let n = 2;
-					while (vault.getAbstractFileByPath(path)) path = base + ' (' + n++ + ').md';
-					const yaml = stringifyYaml({ title: ref.title || '', Doi: ref.doi || '', status: '未所蔵', citation: ref.text });
-					file = await vault.create(path, '---\n' + yaml.trimEnd() + '\n---\n\n# Links\n- Source: [[]]\n- Translation: [[]]\n\n# Notes\n');
-					known.set(key, [file]);
-				}
-				if (matches.length <= 1) link = fileManager.generateMarkdownLink(file, this.note.path);
-			}
-			rows.push(link ? { ref, link } : { ref, link: unresolvedLink(ref), unresolved: true });
-		}
-		if (requireApiVersion('1.5.7')) await vault.process(this.note, content => {
-			check(content);
-			return addReferenceLines(content, rows);
-		});
+	private save() {
+		return saveReferences(this.app, this.note, this.doi, this.refs.values(), this.targets);
 	}
 }

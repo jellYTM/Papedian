@@ -5,6 +5,8 @@ export interface Citation {
 	text: string;
 	doi?: string;
 	title?: string;
+	author?: string;
+	year?: string;
 }
 
 function clean(value: unknown): string {
@@ -21,11 +23,12 @@ export function crossrefCitations(value: unknown): Citation[] {
 		if (!entry || typeof entry !== 'object') return [];
 		const ref = entry as Record<string, unknown>;
 		const title = clean(ref['article-title']) || clean(ref['volume-title']);
-		const structured = [ref.author, title, ref['journal-title'], ref.year, ref.volume, ref['first-page']]
+		const year = typeof ref.year === 'number' ? String(ref.year) : clean(ref.year);
+		const structured = [ref.author, title, ref['journal-title'], year, ref.volume, ref['first-page']]
 			.map(clean).filter(Boolean).join(', ');
 		const text = clean(ref.unstructured) || structured;
 		const doi = normalizeDoi(ref.DOI) ?? singleDoi(text);
-		return text || doi ? [{ number: String(i + 1), text: text || doi || '', title, doi }] : [];
+		return text || doi ? [{ number: String(i + 1), text: text || doi || '', title, doi, author: clean(ref.author), year }] : [];
 	});
 }
 

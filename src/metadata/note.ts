@@ -35,12 +35,16 @@ export function readNoteProperties(content: string): Properties {
 	throw new Error('書誌情報の取得には Obsidian 1.5.7 以降が必要です。');
 }
 
+export function fieldIsEmpty(properties: Properties, field: string) {
+	return Object.entries(properties).every(([key, value]) => key.toLowerCase() !== field.toLowerCase() || empty(value));
+}
+
 export function missingProperties(properties: Properties, work: PaperMetadata): Properties {
 	const updates: Properties = {};
 	for (const [field, value] of Object.entries(work)) {
 		if (empty(value)) continue;
 		const keys = Object.keys(properties).filter(key => key.toLowerCase() === field.toLowerCase());
-		if (keys.every(key => empty(properties[key]))) updates[keys[0] ?? field] = value;
+		if (fieldIsEmpty(properties, field)) updates[keys[0] ?? field] = value;
 	}
 	return updates;
 }

@@ -1,0 +1,178 @@
+import { App, Modal, Notice, requireApiVersion, Setting, TFile } from 'obsidian';
+import { Citation, crossrefCitations } from '../references/citation';
+import { ReferencePaths, referenceWrites } from '../references/ref-paths';
+import { saveReferences } from '../references/save';
+import { hasReferences } from '../references/section';
+import { fillMissingPaperLinks } from '../repair-paper-links';
+import { lookupRecord, PaperMetadata } from './crossref';
+import { normalizeDoi } from './doi';
+import { applyWork, fieldIsEmpty, isMetaNote, missingProperties, readNoteProperties, storedDoi } from './note';
+import { pdfDois, sourcePdf } from './pdf';
+
+interface BatchRow {
+	file: TFile;
+	stored?: string;
+	input: string;
+	hint: string;
+}
+
+interface Preview {
+	row: BatchRow;
+	doi: string;
+	work?: PaperMetadata;
+	fields: string[];
+	refs: Citation[];
+	message: string;
+}
+
+export async function previewPaper(app: App, row: BatchRow, doi: string, enabled: () => boolean): Promise<Preview> {
+	const content = await app.vault.read(row.file);
+	const props = readNoteProperties(content);
+	if (storedDoi(props) !== row.stored) throw new Error('フォームを開いてから DOI が変更されました。');
+	const existing = hasReferences(content);
+	const result: Preview = { row, doi, fields: [], refs: [], message: existing ? '参考文献は記入済み' : '' };
+	const fields = ['title', 'author', 'year', 'journal'];
+	const missing = fields.some(field => fieldIsEmpty(props, field));
+	if (existing && row.stored && !missing) return result;
+	if (!enabled()) throw new Error('Crossref への照会が無効です。');
+	const record = await lookupRecord(doi);
+	result.work = record.work;
+	result.fields = Object.keys(missingProperties(props, record.work));
+	if (!existing) {
+		result.refs = crossrefCitations(record.references);
+		result.message = result.refs.length ? `参考文献の候補 ${result.refs.length} 件` : 'Crossref から取得できた参考文献は0件';
+	}
+	return result;
+}
+
+export class BatchMetadataModal extends Modal {
+	private closed = false;
+	private rows: BatchRow[] = [];
+	private problems: string[] = [];
+
+	constructor(app: App, private enabled: () => boolean) { super(app); }
+
+	onClose() { this.closed = true; this.contentEl.empty(); }
+
+	async onOpen() {
+		this.titleEl.setText('論文情報・参考文献・リンクを一括補完');
+		if (!requireApiVersion('1.5.7') || !this.enabled()) {
+			this.contentEl.setText('Obsidian 1.5.7 以降で Papedian の Crossref 設定を有効にしてください。');
+			return;
+		}
+		const files = this.app.vault.getMarkdownFiles().filter(isMetaNote).sort((a, b) =>
+			a.name.localeCompare(b.name, 'ja', { numeric: true }) || a.path.localeCompare(b.path));
+		const progress = this.contentEl.createEl('p');
+		for (const file of files) {
+			if (this.closed) return;
+			progress.setText('DOI を確認中：' + file.name);
+			try {
+				const content = await this.app.vault.cachedRead(file);
+				const stored = storedDoi(readNoteProperties(content));
+				let input = stored ?? '';
+				let hint = stored ? '登録済み' : '';
+				if (!stored) {
+					const pdf = sourcePdf(this.app, file, content);
+					if (pdf) {
+						const ids = await pdfDois(this.app, pdf).catch((): string[] => []);
+						if (ids.length === 1) { input = ids[0]!; hint = 'PDF から取得した候補'; }
+						else if (ids.length) hint = 'PDF の候補：' + ids.join('、');
+					}
+				}
+				this.rows.push({ file, stored, input, hint });
+			} catch (error) { this.problems.push(file.path + '：' + String(error)); }
+		}
+		if (!this.closed) this.form();
+	}
+
+	private form() {
+		this.contentEl.empty();
+		this.contentEl.createEl('p', { text: 'DOI を確認してください。空欄の論文はリンク補完も含めてスキップします。登録済み DOI も欄を空にすると今回の対象から外せます。' });
+		for (const row of this.rows) {
+			new Setting(this.contentEl).setName(row.file.path).setDesc(row.hint).addText(t =>
+				t.setPlaceholder('DOI').setValue(row.input).onChange(v => { row.input = v.trim(); }));
+		}
+		for (const problem of this.problems) this.contentEl.createEl('p', { text: problem });
+		if (!this.rows.length) { this.contentEl.createEl('p', { text: '対象のメタノートがありません。' }); return; }
+		new Setting(this.contentEl).addButton(b => b.setButtonText('Crossref に照会して確認').setCta().onClick(() => this.preview()));
+	}
+
+	private async preview() {
+		const selected = this.rows.filter(r => r.input);
+		if (!selected.length) { new Notice('処理する DOI を1件以上入力してください。'); return; }
+		for (const row of selected) {
+			const doi = normalizeDoi(row.input);
+			if (!doi || (row.stored && doi !== row.stored)) {
+				new Notice(row.file.name + '：正しい DOI を入力してください。登録済み DOI は変更できません。');
+				return;
+			}
+		}
+		this.contentEl.empty();
+		const progress = this.contentEl.createEl('p');
+		const previews: Preview[] = [];
+		for (const row of selected) {
+			if (this.closed) return;
+			const doi = normalizeDoi(row.input)!;
+			progress.setText('確認中：' + row.file.name);
+			try { previews.push(await previewPaper(this.app, row, doi, this.enabled)); }
+			catch (error) { previews.push({ row, doi, fields: [], refs: [], message: String(error) + '（リンクのみ確認）' }); }
+		}
+		if (this.closed) return;
+		this.contentEl.empty();
+		this.contentEl.createEl('p', { text: `${selected.length} 件を確認しました。反映時に原本と翻訳へのリンクも補完します。` });
+		for (const item of previews) {
+			const details = this.contentEl.createEl('details');
+			details.createEl('summary', { text: [item.row.file.name, item.work?.title, item.message].filter(Boolean).join(' · ') });
+			details.createEl('p', { text: item.doi + '／補完項目：' + (item.fields.join('、') || 'なし') });
+			if (item.work) {
+				const work = item.work;
+				details.createEl('p', { text: [work.author?.join('、'), work.year, work.journal].filter(Boolean).join('／') });
+			}
+			if (item.refs.length) {
+				const list = details.createEl('ol');
+				for (const ref of item.refs) list.createEl('li', { text: ref.text });
+			}
+		}
+		new Setting(this.contentEl).addButton(b => b.setButtonText('入力に戻る').onClick(() => this.form()))
+			.addButton(b => b.setButtonText('一括で反映').setCta().onClick(() => this.apply(previews)));
+	}
+
+	private async apply(items: Preview[]) {
+		if (referenceWrites.has(this.app)) { new Notice('別の参考文献を更新中です。'); return; }
+		referenceWrites.add(this.app);
+		this.contentEl.empty();
+		const progress = this.contentEl.createEl('p');
+		try {
+			let paths: ReferencePaths | undefined;
+			for (const item of items) {
+				if (this.closed) return;
+				const file = item.row.file;
+				progress.setText('反映中：' + file.name);
+				const messages: string[] = [];
+				try {
+					if (item.work) {
+						const count = await applyWork(this.app, file, item.row.stored, item.work);
+						messages.push(`書誌情報 ${count} 項目補完`);
+					}
+					if (this.closed) return;
+					if (item.refs.length) {
+						if (!paths) {
+							const index = new ReferencePaths(this.app);
+							await index.load();
+							paths = index;
+						}
+						if (this.closed) return;
+						const changed = await saveReferences(this.app, file, item.doi, item.refs, undefined, { paths, active: () => !this.closed });
+						messages.push(changed ? '参考文献を反映' : '参考文献の追加なし');
+					} else messages.push(item.message);
+				} catch (error) { messages.push(String(error)); }
+				if (this.closed) return;
+				try {
+					messages.push(await fillMissingPaperLinks(this.app, file) ? 'リンクを補完' : 'リンク記入済み');
+				} catch (error) { messages.push(String(error)); }
+				if (!this.closed) this.contentEl.createEl('p', { text: file.name + '：' + messages.join('／') });
+			}
+			progress.setText('一括処理が完了しました。');
+		} finally { referenceWrites.delete(this.app); }
+	}
+}
