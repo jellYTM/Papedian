@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { compileFunction } from 'node:vm';
 import ts from 'typescript';
 
+globalThis.window ??= globalThis;
+
 // Exercise the actual metadata workflow, replacing only the Obsidian runtime and HTTP transport.
 function loadMetadata(obsidian) {
 	const modules = new Map();
@@ -70,6 +72,8 @@ function fixture(properties, candidates = [doi]) {
 		Notice: class { constructor(value) { notice.push(value); } },
 		Setting: class {
 			setName() { return this; }
+			setDesc() { return this; }
+			addTextArea(cb) { return this.addText(cb); }
 			addText(cb) {
 				cb({ inputEl: {}, setValue() { return this; }, onChange(fn) { inputs.push(fn); return this; } });
 				return this;
@@ -108,7 +112,7 @@ test('saved DOI uses Crossref only, previews first, fills only still-empty prope
 	assert.deepEqual(requests, [{ url: 'https://api.crossref.org/works/' + doi, headers: { Accept: 'application/json' }, throw: false }]);
 	assert.equal(props.title, '');
 	props.title = 'User edit during lookup';
-	await buttons.get('空欄に反映')();
+	await buttons.get('書誌情報を反映')();
 	assert.deepEqual(props, { Doi: 'https://doi.org/10.1234/PAPER(2)', title: 'User edit during lookup',
 		year: 2022, author: ['Jane Doe', 'Study Group'], journal: 'Journal', status: 'read', tags: ['x'] });
 	assert.equal(notice.length, 1);
@@ -121,7 +125,7 @@ test('PDF discovery deduplicates embedded and first-page DOIs and ignores the bi
 	assert.deepEqual(pages, [1]);
 	assert.equal(destroyed(), 1);
 	assert.equal(requests.length, 1);
-	await buttons.get('空欄に反映')();
+	await buttons.get('書誌情報を反映')();
 	assert.equal(props.Doi, doi);
 });
 
@@ -156,7 +160,7 @@ test('can enter a DOI and save metadata even if the PDF cannot be opened', async
 	assert.equal(requests.length, 0);
 	inputs.at(-1)('https://doi.org/' + doi);
 	await buttons.get('Crossref に照会')();
-	await buttons.get('空欄に反映')();
+	await buttons.get('書誌情報を反映')();
 	assert.equal(props.DOI, doi);
 	assert.equal(props.title, work.title[0]);
 	assert.ok(!('Doi' in props));
@@ -196,4 +200,29 @@ test('DOI extraction preserves SICI syntax and balanced parentheses', () => {
 	assert.deepEqual(findDois('(10.1234/Paper(2)).'), [doi]);
 	assert.deepEqual(findDois('https://doi.org/10.1234/Paper(2)?tracking=example'), [doi]);
 	assert.deepEqual(findDois('10.1234/(SICI)AB<C>2.0.CO;2-W'), ['10.1234/(sici)ab<c>2.0.co;2-w']);
+});
+
+test('review corrects stored fields, authors and year, and can omit a suggested journal', async () => {
+	const props = { Doi: doi, Title: 'Old title' };
+	const { modal, buttons, inputs } = fixture(props);
+	await modal.onOpen();
+	inputs[0]('Correct title');
+	inputs[1]('A, B\nTeam');
+	inputs[2]('invalid');
+	inputs[3]('');
+	await buttons.get('書誌情報を反映')();
+	assert.deepEqual(props, { Doi: doi, Title: 'Old title' });
+	inputs[2]('1999');
+	await buttons.get('書誌情報を反映')();
+	assert.deepEqual(props, { Doi: doi, Title: 'Correct title', author: ['A, B', 'Team'], year: 1999 });
+});
+
+test('a concurrent edit to a corrected field prevents a partial metadata write', async () => {
+	const props = { Doi: doi, title: 'Old title' };
+	const { modal, buttons, inputs } = fixture(props);
+	await modal.onOpen();
+	inputs[0]('My correction');
+	props.title = 'Concurrent title';
+	await buttons.get('書誌情報を反映')();
+	assert.deepEqual(props, { Doi: doi, title: 'Concurrent title' });
 });

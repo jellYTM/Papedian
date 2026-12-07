@@ -1,8 +1,23 @@
 import type { App } from 'obsidian';
-import { storageStem } from '../paper-files';
-import { isMetaNote } from '../metadata/note';
-import { Citation, citationKey } from './citation';
+import { normalizeDoi } from '../metadata/doi';
 import { referenceSection } from './section';
+
+/** The current form of a stored key: DOIs are re-normalized, text keys kept. */
+export function refKey(key: string) {
+	return key.startsWith('text:') ? key : normalizeDoi(key) ?? key;
+}
+
+const doiUrl = (doi: string) => encodeURIComponent(doi).replace('%2F', '/');
+
+// Rewrite a row saved under an older DOI spelling: the marker, the DOI URL,
+// and a label or citation that showed only the DOI. The link path is kept.
+export function rekeyRefLine(line: string, row: RefRow) {
+	const key = refKey(row.key);
+	if (key === row.key) return line;
+	return line.split(encodeURIComponent(row.key)).join(encodeURIComponent(key))
+		.split(doiUrl(row.key)).join(doiUrl(key))
+		.split(row.key).join(key);
+}
 
 export const referenceWrites = new WeakSet<App>();
 export const REF_PREFIX = '01_meta/(ref)';
@@ -14,7 +29,7 @@ function legacyPath(key: string) {
 	return REF_PREFIX + name + '-' + (hash >>> 0).toString(16);
 }
 
-interface RefRow {
+export interface RefRow {
 	key: string;
 	path: string;
 	label: string;
@@ -22,7 +37,36 @@ interface RefRow {
 	legacy: boolean;
 }
 
-export function mapRefRows(content: string, visit: (line: string, row: RefRow) => string) {
+export function moveRefLink(line: string, row: RefRow, path: string) {
+	const stamp = '<!-- papedian-path ' + encodeURIComponent(path) + ' --> ';
+	return line.replace(/<!-- papedian-path \S+ --> /, '')
+		.replace(row.link, () => row.link.replace(/^\[\[[^|\]]+/, () => '[[' + path))
+		.replace(/<!-- papedian-(?:bib|ref) /, marker => stamp + marker);
+}
+
+type RenamedLink = (stamp: string, visible: string, key: string) => boolean;
+
+function parseRefRow(line: string, renamed?: RenamedLink): RefRow | undefined {
+	const match = line.match(/^- ［[^\r\n]*?］ (\[\[([^|\]\r\n]+)(?:\|([^\]\r\n]*))?\]\]) · .*?<!-- papedian-ref (\S+) unresolved -->$/);
+	if (!match) return;
+	const [, link, path, label, encoded] = match;
+	if (!path || !encoded || !link) return;
+	let key: string;
+	try { key = decodeURIComponent(encoded); } catch { return; }
+	const legacy = path === legacyPath(key);
+	if (!legacy && !line.includes('<!-- papedian-path ' + encodeURIComponent(path) + ' -->')) {
+		const encodedStamp = line.match(/<!-- papedian-path (\S+) -->/)?.[1];
+		if (!renamed || !encodedStamp) return;
+		let stamp: string;
+		try { stamp = decodeURIComponent(encodedStamp); } catch { return; }
+		if (!renamed(stamp, path, key)) return;
+		return { key, path: stamp, link, label: label ?? '', legacy };
+	}
+	if (!/^(?:01_meta|03_refs|99_refs)\/\(ref\)/.test(path)) return;
+	return { key, path, link, label: label ?? '', legacy };
+}
+
+export function mapRefRows(content: string, visit: (line: string, row: RefRow) => string, renamed?: RenamedLink) {
 	const { lines, eol, start, end } = referenceSection(content);
 	if (start < 0) return content;
 	let fence = '';
@@ -35,53 +79,8 @@ export function mapRefRows(content: string, visit: (line: string, row: RefRow) =
 			continue;
 		}
 		if (fence) continue;
-		const match = line.match(/^- ［[^\r\n]*?］ (\[\[(01_meta\/\(ref\)[^|\]\r\n]+)(?:\|([^\]\r\n]*))?\]\]) · .*?<!-- papedian-ref (\S+) unresolved -->$/);
-		if (!match) continue;
-		const [, link, path, label, encoded] = match;
-		if (!path || !encoded || !link) continue;
-		let key: string;
-		try { key = decodeURIComponent(encoded); } catch { continue; }
-		const legacy = path === legacyPath(key);
-		if (!legacy && !line.includes('<!-- papedian-path ' + encodeURIComponent(path) + ' -->')) continue;
-		lines[i] = visit(line, { key, path, link, label: label ?? '', legacy });
+		const row = parseRefRow(line, renamed);
+		if (row) lines[i] = visit(line, row);
 	}
 	return lines.join(eol);
-}
-
-export class ReferencePaths {
-	private paths = new Map<string, string>();
-	private used = new Set<string>();
-
-	constructor(private app: App) {}
-
-	async load(migrating = false) {
-		for (const file of this.app.vault.getMarkdownFiles().filter(isMetaNote)) {
-			// Read on explicit import/migration so a just-saved link is available
-			// even when Obsidian has not indexed the previous source yet.
-			mapRefRows(await this.app.vault.cachedRead(file), (line, row) => {
-				this.used.add(row.path.normalize('NFC').toLowerCase());
-				if ((!migrating || !row.legacy) && !this.paths.has(row.key)) this.paths.set(row.key, row.path);
-				return line;
-			});
-		}
-	}
-
-	path(key: string, label: string) {
-		const known = this.paths.get(key);
-		if (known) return known;
-		const base = REF_PREFIX + storageStem(label || key);
-		let path = base;
-		let n = 2;
-		while (this.used.has(path.normalize('NFC').toLowerCase()) || this.app.vault.getAbstractFileByPath(path + '.md')) {
-			path = base + ' (' + n++ + ')';
-		}
-		this.used.add(path.normalize('NFC').toLowerCase());
-		this.paths.set(key, path);
-		return path;
-	}
-
-	link(ref: Citation) {
-		const label = (ref.title || ref.text).replace(/[[\]|<>\r\n]/g, ' ').trim();
-		return '[[' + this.path(citationKey(ref), ref.title || ref.text) + (label ? '|' + label : '') + ']]';
-	}
 }

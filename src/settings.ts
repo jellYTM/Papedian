@@ -1,8 +1,13 @@
 import { App, PluginSettingTab, Setting } from 'obsidian';
 import type Papedian from './main';
 
+import type { YearGroup, YearRange } from './graph/year-colors';
+
 export interface PapedianSettings {
 	crossrefEnabled: boolean;
+	lookupCited?: boolean;
+	yearGroups?: YearGroup[];
+	yearRange?: YearRange;
 }
 
 export const DEFAULT_SETTINGS: PapedianSettings = {
@@ -33,5 +38,11 @@ export class PapedianSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					}),
 			);
+		new Setting(containerEl).setName('引用先の DOI も Crossref に照会')
+			.setDesc('Crossref が有効なとき、参考文献の保存・補完時に各引用先の DOI を送信し、論文名・著者・出版年を取得します。Crossref に照会した文献と接続元が伝わります。')
+			.addToggle(toggle => toggle.setValue(this.plugin.settings.lookupCited === true).onChange(async value => {
+				this.plugin.settings.lookupCited = value;
+				await this.plugin.saveSettings();
+			}));
 	}
 }

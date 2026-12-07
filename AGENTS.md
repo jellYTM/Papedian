@@ -17,7 +17,7 @@ npm run build
 
 `npm run dev` でビルドを監視できる。Obsidian はプラグイン直下の `main.js` を読み込むため、pull 後も再ビルドし、**設定 → コミュニティプラグイン**で Papedian を再読み込みする。保管庫の外で開発した場合はビルドした main.js、manifest.json、styles.css をテスト保管庫のプラグインフォルダへ配置する。
 
-Git で共有するのは src/、tests/、ドキュメント、manifest.json、versions.json、styles.css、package.json、package-lock.json、ビルド・lint・CI 設定。main.js、node_modules/、ソースマップ、IDE のローカルファイル、Obsidian の設定 data.json は .gitignore の対象。各端末で Crossref の利用設定を確認する。
+Git で共有するのは src/、tests/、ドキュメント、manifest.json、versions.json、styles.css、package.json、package-lock.json、ビルド・lint・CI 設定。main.js、node_modules/、ソースマップ、IDE のローカルファイル、Obsidian の設定 data.json は .gitignore の対象。各端末で Crossref と引用先 DOI の照会設定を確認する。
 
 ## 保管庫の構成と取り込み
 
@@ -27,6 +27,7 @@ Git で共有するのは src/、tests/、ドキュメント、manifest.json、v
 02_assets/00_template_directory/(translate).md
 02_assets/<保存名>/<保存名>.pdf               取り込み後の原本（PDF の例）
 02_assets/<保存名>/(translate)<保存名>.md     翻訳先
+99_refs/(ref)<論文名>.md                     引用先の書誌情報
 99_templates/meta_template.md                 メタノートの雛形
 ```
 
@@ -36,10 +37,10 @@ Git で共有するのは src/、tests/、ドキュメント、manifest.json、v
 
 ## 書誌情報と参考文献
 
-- **論文の書誌情報を取得**（`fetch-paper-metadata`）。設定 `crossrefEnabled` は初期値 false。有効時は新規取り込み後にも確認画面を開く。メタノートの DOI を優先し、空なら原本 PDF の文書情報と先頭ページを端末内で読む。候補選択・手入力に対応する。Crossref に送るのは DOI。取得結果の確認後、`title`、`author`、`year`、`journal`、`Doi` の空欄だけを更新する。手入力や照会中の変更を守り、通信失敗が原本取り込みを取り消さないようにする。
+- **論文の書誌情報を取得**（`fetch-paper-metadata`）。設定 `crossrefEnabled` は初期値 false。有効時は新規取り込み後にも確認画面を開く。メタノートの DOI を優先し、空なら原本 PDF の文書情報と先頭ページを端末内で読む。候補選択・手入力に対応する。Crossref に送るのは DOI。取得結果の確認後、`title`、`author`、`year`、`journal`、`Doi` の空欄を補完し、個別・一括の確認画面で明示的に修正した書誌項目も更新する。手入力や照会中の変更を守り、通信失敗が原本取り込みを取り消さないようにする。
 - **参考文献を取り込む**（`import-paper-references`）。Crossref の参考文献配列と手動貼り付け（1行1件、文献番号｜引用文字列｜DOI）を受け付ける。貼り付けはオフラインで利用可能。API から0件返っても「論文に引用がない」とは判定できない。
-- 確認後、引用する側のメタノートの `# References` に内部リンクを記録する。照合には正規化した DOI、なければ正規化した引用文字列を使う。同じ DOI の実ノートが一意ならそこにリンクする。既定は未作成リンクで、**既存ノートを選ぶ**・**未所蔵にする** は手動選択。グラフで未作成ノードを見るには **既存のファイルのみ** をオフにする。
-- 未作成リンクは `01_meta/(ref)…` と識別用 HTML コメントを使う。再取り込み時の重複防止、後から実ノートを特定できた場合のリンク更新、旧形式の行との互換性を維持する。**未所蔵ノートに原本を取り込む**（`attach-unowned-paper`）は明示的に作ったノートを再利用する。通常の取り込みでも PDF の DOI と未所蔵ノートが一意に一致すれば再利用する。
+- 確認後、引用する側のメタノートの `# References` に内部リンクを記録する。照合には正規化した DOI、なければ正規化した引用文字列を使う。同じ DOI の実ノートが一意ならそこにリンクする。既定は 99_refs/ の引用先ノートで、**既存ノートを選ぶ**・**未所蔵にする** は手動選択。グラフで未作成ノードを見るには **既存のファイルのみ** をオフにする。
+- 旧形式の未作成リンクは `01_meta/(ref)…` と識別用 HTML コメントを使う。明示的な変換で 99_refs/ に実体化する。再取り込み時の重複防止、後から実ノートを特定できた場合のリンク更新、旧形式の行との互換性を維持する。**未所蔵ノートに原本を取り込む**（`attach-unowned-paper`）は明示的に作ったノートを再利用する。通常の取り込みでも PDF の DOI と未所蔵ノートが一意に一致すれば再利用する。
 - **今後の開発**。翻訳先 Markdown の作成・リンクは実装済み。Gemini／Codex によるワンクリック翻訳は未実装。DOI のない文献のタイトル・著者・年による候補提示も未実装で、現状は手動選択が可能。
 
 ## コードの入口

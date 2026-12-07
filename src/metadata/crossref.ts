@@ -46,11 +46,37 @@ export function parseWork(response: unknown, doi: string): PaperMetadata {
 	};
 }
 
+// Crossref asks callers to stop and slow down after a 429. Callers that loop
+// over many DOIs stop at this error instead of moving on to the next DOI.
+export class CrossrefUnavailable extends Error {}
+
+// The public pool allows 5 single-record requests per second, one at a time.
+// Send one request at a time and wait between them to stay well below that.
+export const pacing = { interval: 500 };
+let queue: Promise<unknown> = Promise.resolve();
+let last = 0;
+
+function paced<T>(task: () => Promise<T>): Promise<T> {
+	const run = queue.then(async () => {
+		const wait = last + pacing.interval - Date.now();
+		if (wait > 0) await new Promise(resolve => window.setTimeout(resolve, wait));
+		try { return await task(); } finally { last = Date.now(); }
+	});
+	queue = run.catch(() => undefined);
+	return run;
+}
+
 export async function lookupRecord(doi: string) {
 	const url = 'https://api.crossref.org/works/' + encodeURIComponent(doi).replace('%2F', '/');
-	const response = await requestUrl({ url, headers: { Accept: 'application/json' }, throw: false });
+	let response: Awaited<ReturnType<typeof requestUrl>>;
+	try {
+		response = await paced(() => requestUrl({ url, headers: { Accept: 'application/json' }, throw: false }));
+	} catch (error) {
+		throw new CrossrefUnavailable('Crossref に接続できませんでした（' + String(error) + '）。');
+	}
 	if (response.status === 404) throw new Error('この DOI は Crossref で見つかりませんでした。');
-	if (response.status === 429) throw new Error('照会が集中しています。しばらく待ってから再試行してください。');
+	if (response.status === 429) throw new CrossrefUnavailable('Crossref から照会が多すぎると通知されました（HTTP 429）。時間をおいて再実行してください。');
+	if (response.status >= 500) throw new CrossrefUnavailable(`Crossref が応答できない状態です（HTTP ${response.status}）。時間をおいて再実行してください。`);
 	if (response.status !== 200) throw new Error(`Crossref が応答エラーを返しました（HTTP ${response.status}）。`);
 	const json: unknown = response.json;
 	const work = parseWork(json, doi);

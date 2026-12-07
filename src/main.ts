@@ -1,13 +1,14 @@
-import { Notice, Plugin, TFile } from 'obsidian';
+import { Modal, Notice, Plugin, TFile } from 'obsidian';
 import { BatchMetadataModal } from './metadata/batch';
-import { GraphModal } from './graph/modal';
+import { registerGraphCommands } from './graph/commands';
+import { MaterializeModal, materializeWithProgress, pendingReferences } from './references/materialize';
 import { PaperImporter } from './import-paper';
 import { InboxPicker } from './inbox-picker';
 import { DEFAULT_SETTINGS, PapedianSettings, PapedianSettingTab } from './settings';
 import { MetadataModal } from './metadata/modal';
 import { isMetaNote } from './metadata/note';
 import { ReferenceModal } from './references/modal';
-import { migrateReferencePaths, registerReferenceResolution } from './references/unresolved';
+import { registerReferenceResolution } from './references/unresolved';
 import { existingMeta, matchHolding } from './references/holding';
 import { repairPaperLinks } from './repair-paper-links';
 
@@ -20,13 +21,18 @@ export default class Papedian extends Plugin {
 		registerReferenceResolution(this);
 		const importer = new PaperImporter(this.app, file => matchHolding(this.app, file));
 		const enabled = () => this.settings.crossrefEnabled === true;
+		const lookupCited = () => active && enabled() && this.settings.lookupCited === true;
 		let active = true;
-		let modal: MetadataModal | ReferenceModal | GraphModal | BatchMetadataModal | undefined;
-		const showReferences = (note: TFile, record?: { doi: string; references: unknown }) => {
+		let modal: Modal | undefined;
+		const show = (next: Modal) => {
 			if (!active) return;
 			modal?.close();
-			modal = new ReferenceModal(this.app, note, enabled, record);
-			modal.open();
+			modal = next;
+			next.open();
+		};
+		const showReferences = (note: TFile, record?: { doi: string; references: unknown }) => {
+			if (!active) return;
+			show(new ReferenceModal(this.app, note, enabled, record, lookupCited));
 		};
 		const showMetadata = (note: TFile) => {
 			if (!active) return;
@@ -34,40 +40,34 @@ export default class Papedian extends Plugin {
 				new Notice('Papedian の設定で Crossref への照会を有効にしてください。');
 				return;
 			}
-			modal?.close();
-			modal = new MetadataModal(this.app, note, enabled, (file, doi, references) => showReferences(file, { doi, references }));
-			modal.open();
+			show(new MetadataModal(this.app, note, enabled, (file, doi, references) => showReferences(file, { doi, references })));
 		};
 		this.register(() => {
 			active = false;
 			modal?.close();
 		});
 		this.addCommand({
+			id: 'materialize-cited-papers',
+			name: '引用先を専用フォルダに保存・補完',
+			callback: async () => {
+				const run = () => materializeWithProgress(this.app, lookupCited, () => active);
+				try {
+					const pending = await pendingReferences(this.app);
+					if (!active) return;
+					if (!pending.rows) {
+						await run();
+						return;
+					}
+					show(new MaterializeModal(this.app, pending, lookupCited(), run));
+				} catch (error) { new Notice(String(error)); }
+			},
+		});
+		registerGraphCommands(this, show);
+		this.addCommand({
 			id: 'batch-complete-papers',
 			name: '論文情報・参考文献・リンクを一括補完',
 			callback: () => {
-				modal?.close();
-				modal = new BatchMetadataModal(this.app, enabled);
-				modal.open();
-			},
-		});
-		this.addCommand({
-			id: 'open-citation-graph',
-			name: '論文の引用グラフを開く',
-			callback: () => {
-				modal?.close();
-				modal = new GraphModal(this.app);
-				modal.open();
-			},
-		});
-		this.addCommand({
-			id: 'migrate-reference-titles',
-			name: '未作成の引用リンクを論文名に更新',
-			callback: async () => {
-				try {
-					const count = await migrateReferencePaths(this.app);
-					new Notice(`${count} 件のメタノートの引用リンクを更新しました。`);
-				} catch (error) { new Notice(String(error)); }
+				show(new BatchMetadataModal(this.app, enabled, lookupCited));
 			},
 		});
 		this.addCommand({

@@ -76,7 +76,7 @@ export function addReferenceLines(content: string, entries: ReferenceLine[]) {
 			const previous = section[existing] ?? '';
 			if (link && (previous.endsWith(' pending -->') || previous.endsWith(' unresolved -->') &&
 				(!unresolved || ref.doi && previous.includes('<!-- papedian-ref text%3A')))) section[existing] = row;
-			if (bib && unresolved && previous.endsWith(prefix + 'unresolved -->') && !previous.includes('<!-- papedian-bib ')) {
+			else if (bib && unresolved && previous.endsWith(prefix + 'unresolved -->') && !previous.includes('<!-- papedian-bib ')) {
 				section[existing] = previous.replace(prefix, bib + prefix);
 			}
 		} else if (!link || !section.some(line => line.includes(link))) {

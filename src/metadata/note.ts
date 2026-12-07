@@ -1,11 +1,15 @@
 import { App, getFrontMatterInfo, parseYaml, requireApiVersion, TFile } from 'obsidian';
 import type { PaperMetadata } from './crossref';
+import type { Correction } from './editor';
 import { normalizeDoi } from './doi';
 
 type Properties = Record<string, unknown>;
 
+export const REF_DIRECTORY = '99_refs';
+export const OLD_REF_DIRECTORY = '03_refs';
+
 export function isMetaNote(file: TFile | null): file is TFile {
-	return !!file && file.extension === 'md' && file.path.startsWith('01_meta/');
+	return !!file && file.extension === 'md' && (file.path.startsWith('01_meta/') || file.path.startsWith(REF_DIRECTORY + '/(meta)'));
 }
 
 function empty(value: unknown) {
@@ -49,7 +53,7 @@ export function missingProperties(properties: Properties, work: PaperMetadata): 
 	return updates;
 }
 
-export async function applyWork(app: App, note: TFile, originalDoi: string | undefined, work: PaperMetadata) {
+export async function applyWork(app: App, note: TFile, originalDoi: string | undefined, work: PaperMetadata, corrections: Correction[] = []) {
 	if (!isMetaNote(note) || app.vault.getAbstractFileByPath(note.path) !== note) {
 		throw new Error('対象のメタノートを開き直してください。');
 	}
@@ -64,6 +68,14 @@ export async function applyWork(app: App, note: TFile, originalDoi: string | und
 					throw new Error('照会中に DOI が変更されました。メタノートを開き直してください。');
 				}
 				const updates = missingProperties(properties, work);
+				for (const { field, before, value } of corrections) {
+					const keys = Object.keys(properties).filter(key => key.toLowerCase() === field);
+					if (keys.length > 1 || keys.length !== Object.keys(before).length ||
+						keys.some(key => !(key in before) || JSON.stringify(properties[key]) !== JSON.stringify(before[key]))) {
+						throw new Error(field + ' の値を確認して、ノートを開き直してください。');
+					}
+					updates[keys[0] ?? field] = value;
+				}
 				count = Object.keys(updates).length;
 				if (!count) throw unchanged;
 				Object.assign(properties, updates);

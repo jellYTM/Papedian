@@ -1,7 +1,8 @@
 import { App, Modal, Notice, Setting, TFile } from 'obsidian';
 import { lookupRecord, PaperMetadata } from './crossref';
 import { normalizeDoi } from './doi';
-import { applyWork, missingProperties, readNoteProperties, storedDoi } from './note';
+import { applyWork, readNoteProperties, storedDoi } from './note';
+import { MetadataEditor } from './editor';
 import { pdfDois, sourcePdf } from './pdf';
 
 function message(error: unknown) {
@@ -94,31 +95,25 @@ export class MetadataModal extends Modal {
 	private preview(work: PaperMetadata, references: unknown) {
 		this.contentEl.empty();
 		this.contentEl.createEl('p', { text: this.note.path });
-		const labels = { title: 'タイトル', author: '著者', year: '出版年', journal: '掲載誌', Doi: 'DOI' };
-		const details = this.contentEl.createEl('dl');
-		for (const key of ['title', 'author', 'year', 'journal', 'Doi'] as const) {
-			const value = work[key];
-			if (value === undefined) continue;
-			details.createEl('dt', { text: labels[key] });
-			details.createEl('dd', { text: Array.isArray(value) ? value.join('、') : String(value) });
-		}
-		const fields = Object.keys(missingProperties(this.properties, work));
-		this.contentEl.createEl('p', { text: fields.length ? `補完する空欄：${fields.join('、')}` : '補完できる空欄はありません。' });
+		this.contentEl.createEl('p', { text: 'DOI：' + work.Doi });
+		const editor = new MetadataEditor(this.properties, work);
+		editor.render(this.contentEl);
 		const actions = new Setting(this.contentEl);
 		const hasReferences = Array.isArray(references) && references.length > 0;
 		if (this.originalDoi && this.showReferences) actions.addButton(button => button.setButtonText('参考文献を確認')
 			.onClick(() => this.showReferences?.(this.note, work.Doi, references)));
 		if (!this.originalDoi) actions.addButton(button => button.setButtonText('DOI を選び直す')
 			.onClick(() => this.showInput(work.Doi, '照会する DOI を確認してください。')));
-		if (fields.length) actions.addButton(button => button.setButtonText('空欄に反映').setCta().onClick(async () => {
+		actions.addButton(button => button.setButtonText('書誌情報を反映').setCta().onClick(async () => {
 			button.buttonEl.disabled = true;
 			try {
-				const count = await applyWork(this.app, this.note, this.originalDoi, work);
-				new Notice(count ? `書誌情報を ${count} 項目補完しました。` : '補完できる空欄はありません。');
+				const reviewed = editor.review();
+				const count = await applyWork(this.app, this.note, this.originalDoi, reviewed.work, reviewed.corrections);
+				new Notice(count ? `書誌情報を ${count} 項目反映しました。` : '補完できる空欄はありません。');
 				this.close();
 				if (hasReferences) this.showReferences?.(this.note, work.Doi, references);
 			} catch (error) {
-				if (!this.closed) this.contentEl.setText(message(error));
+				if (!this.closed) { new Notice(message(error)); button.buttonEl.disabled = false; }
 			}
 		}));
 	}

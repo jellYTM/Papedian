@@ -2,7 +2,9 @@
 // including balanced parentheses and the angle brackets found in older DOIs.
 export function normalizeDoi(value: unknown): string | undefined {
 	if (typeof value !== 'string') return;
-	let id = value.trim().replace(/^doi\s*:\s*/i, '');
+	// Some publishers deposit references with typographic hyphens (U+2010 etc.).
+	// DOIs registered with Crossref use the ASCII hyphen-minus.
+	let id = value.trim().replace(/^doi\s*:\s*/i, '').replace(/[‐-―−﹘﹣－]/g, '-');
 	if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(id)) {
 		try {
 			id = decodeURIComponent(new URL(id).pathname.slice(1));

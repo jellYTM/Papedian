@@ -20,7 +20,7 @@ export class ReferenceModal extends Modal {
 	private targets = new Map<string, TFile | 'create'>();
 
 	constructor(app: App, private note: TFile, private enabled: () => boolean,
-		private record?: { doi: string; references: unknown }) { super(app); }
+		private record?: { doi: string; references: unknown }, private lookupCited = () => false) { super(app); }
 
 	async onOpen() {
 		this.titleEl.setText('参考文献を取り込む');
@@ -59,7 +59,7 @@ export class ReferenceModal extends Modal {
 		for (const [key, ref] of this.refs) {
 			const row = list.createEl('li', { text: ref.text });
 			const target = this.targets.get(key);
-			new Setting(row).setName(target instanceof TFile ? target.basename : target === 'create' ? '未所蔵として登録' : '自動照合（未登録ならリンクのみ）')
+			new Setting(row).setName(target instanceof TFile ? target.basename : target === 'create' ? '未所蔵として登録' : '自動照合（未登録なら引用ノートを作成）')
 				.addButton(b => b.setButtonText('既存ノートを選ぶ').onClick(() =>
 					new NotePicker(this.app, this.note, file => { this.targets.set(key, file); this.render(''); }).open()))
 				.addButton(b => b.setButtonText('未所蔵にする').onClick(() => { this.targets.set(key, 'create'); this.render(''); }));
@@ -81,6 +81,6 @@ export class ReferenceModal extends Modal {
 	}
 
 	private save() {
-		return saveReferences(this.app, this.note, this.doi, this.refs.values(), this.targets);
+		return saveReferences(this.app, this.note, this.doi, this.refs.values(), this.targets, undefined, () => !this.closed && this.lookupCited());
 	}
 }
