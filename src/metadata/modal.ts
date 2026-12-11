@@ -85,7 +85,7 @@ export class MetadataModal extends Modal {
 		}
 		this.contentEl.setText('Crossref に書誌情報を照会しています…');
 		try {
-			const { work, references } = await lookupRecord(doi);
+			const { work, references } = await lookupRecord(doi, () => !this.closed && this.enabled());
 			if (!this.closed) this.preview(work, references);
 		} catch (error) {
 			this.showInput(input, message(error));

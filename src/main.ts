@@ -1,5 +1,6 @@
 import { Modal, Notice, Plugin, TFile } from 'obsidian';
 import { BatchMetadataModal } from './metadata/batch';
+import { registerReadingList } from './reading-list';
 import { registerGraphCommands } from './graph/commands';
 import { MaterializeModal, materializeWithProgress, pendingReferences } from './references/materialize';
 import { PaperImporter } from './import-paper';
@@ -7,6 +8,7 @@ import { InboxPicker } from './inbox-picker';
 import { DEFAULT_SETTINGS, PapedianSettings, PapedianSettingTab } from './settings';
 import { MetadataModal } from './metadata/modal';
 import { isMetaNote } from './metadata/note';
+import { CitationAuditModal } from './references/audit-modal';
 import { ReferenceModal } from './references/modal';
 import { registerReferenceResolution } from './references/unresolved';
 import { existingMeta, matchHolding } from './references/holding';
@@ -62,7 +64,13 @@ export default class Papedian extends Plugin {
 				} catch (error) { new Notice(String(error)); }
 			},
 		});
+		this.addCommand({
+			id: 'audit-citation-links',
+			name: '引用リンクと DOI を確認・修復',
+			callback: () => show(new CitationAuditModal(this.app)),
+		});
 		registerGraphCommands(this, show);
+		registerReadingList(this);
 		this.addCommand({
 			id: 'batch-complete-papers',
 			name: '論文情報・参考文献・リンクを一括補完',

@@ -4,7 +4,7 @@ export function normalizeDoi(value: unknown): string | undefined {
 	if (typeof value !== 'string') return;
 	// Some publishers deposit references with typographic hyphens (U+2010 etc.).
 	// DOIs registered with Crossref use the ASCII hyphen-minus.
-	let id = value.trim().replace(/^doi\s*:\s*/i, '').replace(/[‐-―−﹘﹣－]/g, '-');
+	let id = value.trim().replace(/^doi\s*:\s*/i, '');
 	if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(id)) {
 		try {
 			id = decodeURIComponent(new URL(id).pathname.slice(1));
@@ -12,6 +12,7 @@ export function normalizeDoi(value: unknown): string | undefined {
 			return;
 		}
 	}
+	id = id.replace(/[‐-―−﹘﹣－]/g, '-');
 	return /^10\.\d{4,9}\/[^\s\p{Cc}]+$/iu.test(id) ? id.toLowerCase() : undefined;
 }
 

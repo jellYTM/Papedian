@@ -1,1 +1,5 @@
 .papedian-author-options { max-height: 50vh; overflow-y: auto; }
+.papedian-author-result, .papedian-paper-result { margin: .15rem; white-space: normal; height: auto; }
+.papedian-paper-result { display: block; text-align: start; }
+.papedian-pagination { display: flex; align-items: center; gap: .65rem; margin: .5rem 0; }
+.papedian-pagination[hidden] { display: none; }

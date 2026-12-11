@@ -1,32 +1,41 @@
-import { App, Modal, Notice, Setting } from 'obsidian';
-import { isReferenceNote } from '../references/library';
+import { App, Modal, Notice, Setting, TFile } from 'obsidian';
+import { isMetaNote } from '../metadata/note';
 import { graphPapers, YearGroup } from './year-colors';
 
 // "read", "read (2nd …)" and "read(3rd …)" count as read; "reading" does not.
 export const READ_STATUS = /^read(?!ing)/;
-const READ_QUERY = 'path:"01_meta/" [status:/^read(?!ing)/]';
+// Attaching a PDF keeps the (meta) holding in 99_refs and changes its status.
+const OWNED_QUERY = '(path:"01_meta/" OR path:"99_refs/(meta)") -[status:"未所蔵"]';
+const READ_QUERY = OWNED_QUERY + ' [status:/^read(?!ing)/]';
+const UNOWNED_QUERY = '(path:"99_refs/" OR path:"03_refs/" OR path:"01_meta/") -(' + OWNED_QUERY + ')';
 
 type Kind = 'read' | 'owned' | 'unowned';
 const kinds: { kind: Kind; name: string; desc: string; color: string; on: boolean }[] = [
-	{ kind: 'read', name: '読んだ論文', desc: '01_meta/ のうち status が read で始まるもの（reading は除く）', color: '#009e73', on: true },
-	{ kind: 'owned', name: '持っている論文', desc: '01_meta/ のメタノート。読んだ論文の色を付けない場合はそれも含む', color: '#0072b2', on: true },
-	{ kind: 'unowned', name: '持っていない文献', desc: '99_refs/ の引用先ノートと未所蔵ノート', color: '#999999', on: false },
+	{ kind: 'read', name: '読んだ論文', desc: '所蔵ノートのうち status が read で始まるもの（reading は除く）', color: '#009e73', on: true },
+	{ kind: 'owned', name: '持っている論文', desc: '原本を取り込んだ未所蔵ノートも対象。読んだ論文の色を付けない場合はそれも含む', color: '#0072b2', on: true },
+	{ kind: 'unowned', name: '持っていない文献', desc: '引用先ノートと status が未所蔵のノート', color: '#999999', on: false },
 ];
+
+export function readingState(file: TFile, status: unknown): 'unowned' | 'read' | 'reading' | 'unread' {
+	if (!isMetaNote(file) || status === '未所蔵') return 'unowned';
+	const value = typeof status === 'string' ? status.trim() : '';
+	if (READ_STATUS.test(value)) return 'read';
+	return value === 'reading' ? 'reading' : 'unread';
+}
 
 export function paperKinds(app: App) {
 	const counts: Record<Kind, number> = { read: 0, owned: 0, unowned: 0 };
 	for (const file of graphPapers(app)) {
-		if (isReferenceNote(file)) { counts.unowned++; continue; }
 		const status: unknown = app.metadataCache.getFileCache(file)?.frontmatter?.status;
-		if (typeof status === 'string' && READ_STATUS.test(status.trim())) counts.read++;
-		else counts.owned++;
+		const state = readingState(file, status);
+		counts[state === 'reading' || state === 'unread' ? 'owned' : state]++;
 	}
 	return counts;
 }
 
 /** Groups in priority order: the graph colours a node with the first match. */
 export function statusGroups(colors: Partial<Record<Kind, number>>): YearGroup[] {
-	const queries: Record<Kind, string> = { read: READ_QUERY, owned: 'path:"01_meta/"', unowned: 'path:"99_refs/"' };
+	const queries: Record<Kind, string> = { read: READ_QUERY, owned: OWNED_QUERY, unowned: UNOWNED_QUERY };
 	return (['read', 'owned', 'unowned'] as const).flatMap(kind => {
 		const rgb = colors[kind];
 		return rgb === undefined ? [] : [{ query: queries[kind], color: { a: 1, rgb } }];

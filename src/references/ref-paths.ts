@@ -7,6 +7,11 @@ export function refKey(key: string) {
 	return key.startsWith('text:') ? key : normalizeDoi(key) ?? key;
 }
 
+export function conflictingDoi(line: string, key: string) {
+	const url = line.match(/ · \[DOI\]\(<(https:\/\/doi\.org\/[^>]*)>\) <!-- papedian-/)?.[1];
+	return !!url && normalizeDoi(url) !== refKey(key);
+}
+
 const doiUrl = (doi: string) => encodeURIComponent(doi).replace('%2F', '/');
 
 // Rewrite a row saved under an older DOI spelling: the marker, the DOI URL,
@@ -14,9 +19,22 @@ const doiUrl = (doi: string) => encodeURIComponent(doi).replace('%2F', '/');
 export function rekeyRefLine(line: string, row: RefRow) {
 	const key = refKey(row.key);
 	if (key === row.key) return line;
-	return line.split(encodeURIComponent(row.key)).join(encodeURIComponent(key))
-		.split(doiUrl(row.key)).join(doiUrl(key))
-		.split(row.key).join(key);
+	const oldMarker = '<!-- papedian-ref ' + encodeURIComponent(row.key) + ' unresolved -->';
+	if (!line.endsWith(oldMarker)) return line;
+	let updated = line.slice(0, -oldMarker.length) + '<!-- papedian-ref ' + encodeURIComponent(key) + ' unresolved -->';
+	const oldUrl = ' · [DOI](<https://doi.org/' + doiUrl(row.key) + '>) ';
+	if (row.legacy && !updated.includes('<!-- papedian-path ')) {
+		updated = updated.replace(/<!-- papedian-(?:ref|bib) /, marker => '<!-- papedian-path ' + encodeURIComponent(row.path) + ' --> ' + marker);
+	}
+	const urlIndex = updated.lastIndexOf(oldUrl);
+	if (urlIndex >= 0) updated = updated.slice(0, urlIndex) + ' · [DOI](<https://doi.org/' + doiUrl(key) + '>) ' + updated.slice(urlIndex + oldUrl.length);
+	// The path may already have changed during materialization. Only edit the
+	// alias or the entire citation when it consists solely of the old DOI.
+	return updated.replace(/^(- ［[^\r\n]*?］ \[\[[^|\]\r\n]+)(?:\|([^\]\r\n]*))?(\]\] · )/,
+		(_match: string, path: string, alias: string | undefined, end: string) => {
+			return path + (alias === undefined ? '' : '|' + (alias === row.key ? key : alias)) + end;
+		}).replace(/^(.*?\]\] · )(.*?)( · \[DOI\]\(<https:\/\/doi\.org\/)/,
+			(match: string, prefix: string, citation: string, suffix: string) => citation === row.key ? prefix + key + suffix : match);
 }
 
 export const referenceWrites = new WeakSet<App>();
@@ -53,6 +71,7 @@ function parseRefRow(line: string, renamed?: RenamedLink): RefRow | undefined {
 	if (!path || !encoded || !link) return;
 	let key: string;
 	try { key = decodeURIComponent(encoded); } catch { return; }
+	if (conflictingDoi(line, key)) return;
 	const legacy = path === legacyPath(key);
 	if (!legacy && !line.includes('<!-- papedian-path ' + encodeURIComponent(path) + ' -->')) {
 		const encodedStamp = line.match(/<!-- papedian-path (\S+) -->/)?.[1];
@@ -67,6 +86,13 @@ function parseRefRow(line: string, renamed?: RenamedLink): RefRow | undefined {
 }
 
 export function mapRefRows(content: string, visit: (line: string, row: RefRow) => string, renamed?: RenamedLink) {
+	return mapReferenceSection(content, line => {
+		const row = parseRefRow(line, renamed);
+		return row ? visit(line, row) : line;
+	});
+}
+
+export function mapReferenceSection(content: string, visit: (line: string) => string) {
 	const { lines, eol, start, end } = referenceSection(content);
 	if (start < 0) return content;
 	let fence = '';
@@ -79,8 +105,7 @@ export function mapRefRows(content: string, visit: (line: string, row: RefRow) =
 			continue;
 		}
 		if (fence) continue;
-		const row = parseRefRow(line, renamed);
-		if (row) lines[i] = visit(line, row);
+		lines[i] = visit(line);
 	}
 	return lines.join(eol);
 }

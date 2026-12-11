@@ -1,5 +1,5 @@
 import { App, loadPdfJs, parseLinktext, TFile, TFolder } from 'obsidian';
-import { findDois } from './doi';
+import { findDois, normalizeDoi } from './doi';
 
 interface PdfDocument {
 	getMetadata(): Promise<{
@@ -19,12 +19,24 @@ interface PdfLibrary {
 }
 
 export function sourcePdf(app: App, note: TFile, content: string): TFile | undefined {
-	const sourceLine = content.split(/\r?\n/).findIndex(line => /^\s*-\s+Source:\s*\S/i.test(line));
-	const cached = app.metadataCache.getFileCache(note);
-	const link = cached?.links?.find(item => item.position.start.line === sourceLine);
-	if (link) {
-		const source = app.metadataCache.getFirstLinkpathDest(parseLinktext(link.link).path, note.path);
-		return source?.extension.toLowerCase() === 'pdf' ? source : undefined;
+	const lines = content.split(/\r?\n/);
+	const heading = lines.findIndex(line => /^# Links\s*$/i.test(line));
+	const end = lines.findIndex((line, i) => i > heading && /^#\s/.test(line));
+	const start = heading < 0 ? 0 : heading + 1;
+	const sourceLine = lines.findIndex((line, i) => i >= start && (heading < 0 || end < 0 || i < end) && /^\s*-\s+Source:/i.test(line));
+	const value = lines[sourceLine]?.replace(/^\s*-\s+Source:\s*/i, '').trim();
+	if (value && value !== '[[]]') {
+		const wiki = value.match(/^!?\[\[([^|\]]+)(?:\|[^\]]*)?\]\]$/);
+		// Only trust a cached link if its original text still matches the source line.
+		const cached = app.metadataCache.getFileCache(note)?.links?.find(item =>
+			item.position.start.line === sourceLine && item.original === value);
+		const target = wiki?.[1] ?? cached?.link;
+		if (!target) return;
+		const path = parseLinktext(target).path;
+		if (!path.includes('/') && app.vault.getFiles().filter(f => f.name.toLowerCase() === path.toLowerCase()).length > 1) return;
+		const source = path.startsWith('02_assets/') ? app.vault.getAbstractFileByPath(path)
+			: app.metadataCache.getFirstLinkpathDest(path, note.path);
+		return source instanceof TFile && source.extension.toLowerCase() === 'pdf' ? source : undefined;
 	}
 	const basename = note.basename.replace(/^\(meta\)/, '');
 	const folder = app.vault.getAbstractFileByPath(`02_assets/${basename}`);
@@ -35,7 +47,7 @@ export function sourcePdf(app: App, note: TFile, content: string): TFile | undef
 	return undefined;
 }
 
-export async function pdfDois(app: App, file: TFile): Promise<string[]> {
+export async function pdfDois(app: App, file: TFile, identifiersOnly = false): Promise<string[]> {
 	const lib = await loadPdfJs() as PdfLibrary;
 	const task = lib.getDocument({ data: new Uint8Array(await app.vault.readBinary(file)), isEvalSupported: false });
 	try {
@@ -44,7 +56,14 @@ export async function pdfDois(app: App, file: TFile): Promise<string[]> {
 		const metadata = await pdf.getMetadata().catch(() => undefined);
 		const fields: unknown[] = ['prism:doi', 'dc:identifier', 'pdfx:doi'].map(key => metadata?.metadata?.get(key));
 		for (const [key, value] of Object.entries(metadata?.info?.Custom ?? {})) {
-			if (/doi|identifier/i.test(key)) fields.push(value);
+			if (identifiersOnly ? /^(?:.*:)?(?:doi|identifier)$/i.test(key) : /doi|identifier/i.test(key)) fields.push(value);
+		}
+		if (identifiersOnly) {
+			for (const field of fields.flat()) {
+				const doi = normalizeDoi(field);
+				if (doi) ids.add(doi);
+			}
+			return [...ids];
 		}
 		fields.push(metadata?.info?.Subject);
 		for (const value of fields.flat()) {

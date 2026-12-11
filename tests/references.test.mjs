@@ -188,8 +188,8 @@ test('author groups use the selected authors only, match literal names and blend
 	assert.equal(groups.length, 2);
 	assert.equal(groups[0].color.rgb, 0x800080);
 	assert.equal(groups[1].color.rgb, 0xff0000);
-	assert.ok(groups[0].query.includes('[author:/^A\\.B$/] [author:/^C$/] -[author:/^Z$/]'));
-	assert.ok(groups[1].query.includes('-[author:/^C$/]'));
+	assert.ok(groups[0].query.includes('[author:/^A\\.B$/] [author:/^C$/]'));
+	assert.ok(!groups[1].query.includes('[author:/^C$/]'));
 });
 
 test('converting legacy references enriches a shared real note, preserves hand edits and retries offline imports', async () => {
@@ -404,15 +404,254 @@ test('read and owned papers are told apart by status and folder, with read takin
 	const notes = [
 		['01_meta/(meta)A.md', 'read'], ['01_meta/(meta)B.md', 'read(3rd: methods)'], ['01_meta/(meta)C.md', 'reading'],
 		['01_meta/(meta)D.md', 'unread'], ['01_meta/(meta)E.md', undefined], ['99_refs/(ref)F.md', undefined], ['99_refs/(meta)G.md', '未所蔵'],
-		['02_assets/A/(translate)A.md', 'read'],
+		['02_assets/A/(translate)A.md', 'read'], ['99_refs/(meta)Acquired.md', 'unread'], ['01_meta/(meta)Old.md', '未所蔵'],
 	];
 	const app = {
 		vault: { getMarkdownFiles: () => notes.map(([path, status]) => ({ path, status, extension: 'md' })) },
 		metadataCache: { getFileCache: file => ({ frontmatter: file.status === undefined ? {} : { status: file.status } }) },
 	};
-	assert.deepEqual(paperKinds(app), { read: 2, owned: 3, unowned: 2 });
+	assert.deepEqual(paperKinds(app), { read: 2, owned: 4, unowned: 3 });
 	const groups = statusGroups({ read: 0x00ff00, owned: 0x0000ff });
-	assert.deepEqual(groups.map(g => g.query), ['path:"01_meta/" [status:/^read(?!ing)/]', 'path:"01_meta/"']);
+	assert.ok(groups[0].query.endsWith('[status:/^read(?!ing)/]'));
+	assert.ok(groups[1].query.includes('path:"99_refs/(meta)"'));
+	assert.ok(groups[1].query.includes('-[status:"未所蔵"]'));
 	assert.deepEqual(groups.map(g => g.color.rgb), [0x00ff00, 0x0000ff]);
-	assert.deepEqual(statusGroups({ unowned: 1 }).map(g => g.query), ['path:"99_refs/"']);
+	assert.ok(statusGroups({ unowned: 1 })[0].query.endsWith('-(' + groups[1].query + ')'));
+});
+
+test('a queued DOI is not sent when consent is withdrawn before dispatch', async () => {
+	const { lookupRecord, pacing } = load(new URL('../src/metadata/crossref.ts', import.meta.url));
+	const interval = pacing.interval;
+	const requests = [];
+	let release;
+	const gate = new Promise(resolve => { release = resolve; });
+	let allowed = true;
+	api.requestUrl = async ({ url }) => {
+		requests.push(url);
+		await gate;
+		return { status: 200, json: { message: { DOI: '10.1234/one' } } };
+	};
+	try {
+		pacing.interval = 0;
+		const first = lookupRecord('10.1234/one');
+		const second = lookupRecord('10.1234/two', () => allowed);
+		allowed = false;
+		release();
+		await first;
+		await assert.rejects(second, /取り消し/);
+		assert.deepEqual(requests, ['https://api.crossref.org/works/10.1234/one']);
+	} finally { delete api.requestUrl; pacing.interval = interval; }
+});
+
+test('normalizing a DOI URL preserves a custom citation and label containing the old DOI', () => {
+	const { normalizeDoi } = load(new URL('../src/metadata/doi.ts', import.meta.url));
+	const { mapRefRows, rekeyRefLine } = load(new URL('../src/references/ref-paths.ts', import.meta.url));
+	const key = '10.1234/x–y';
+	const fixed = '10.1234/x-y';
+	assert.equal(normalizeDoi('https://doi.org/' + encodeURIComponent(key)), fixed);
+	const path = '99_refs/(ref)Title';
+	const label = 'My label ' + key;
+	const citation = 'Transcribed as ' + key;
+	const prefix = '# References\n- ［1］ [[' + path + '|' + label + ']] · ' + citation;
+	const stamp = '<!-- papedian-path ' + encodeURIComponent(path) + ' --> ';
+	const before = prefix + ' · [DOI](<https://doi.org/10.1234/x%E2%80%93y>) ' + stamp + '<!-- papedian-ref ' + encodeURIComponent(key) + ' unresolved -->';
+	assert.equal(mapRefRows(before, rekeyRefLine), prefix + ' · [DOI](<https://doi.org/' + fixed + '>) ' + stamp + '<!-- papedian-ref ' + encodeURIComponent(fixed) + ' unresolved -->');
+});
+
+test('bulk relocation preserves holdings and notes that changed after preview or collided', async () => {
+	const { planRefMove, relocateRefs } = load(new URL('../src/references/relocate.ts', import.meta.url));
+	const files = new Map();
+	const add = (path, props) => {
+		const file = new TFile(path, '---\n' + JSON.stringify(props) + '\n---\n# Notes\nMy notes');
+		file.name = path.split('/').at(-1);
+		files.set(path, file);
+		return file;
+	};
+	const moves = ['A', 'B', 'C'].map(id => planRefMove(add('01_meta/(meta)' + id + '.md', { status: '未所蔵' }), { status: '未所蔵' }));
+	add('99_refs/(meta)B.md', { title: 'Other paper' });
+	moves[2].file.content = moves[2].file.content.replace('未所蔵', 'unread');
+	const app = { vault: { getAbstractFileByPath: p => p === '99_refs' ? {} : files.get(p),
+		read: file => file.content, getMarkdownFiles: () => [...files.values()] },
+		fileManager: { renameFile: (file, path) => { files.delete(file.path); file.path = path; files.set(path, file); } } };
+	const run = () => relocateRefs(app, moves, () => true);
+	const result = await run();
+	assert.equal(result.moved, 1);
+	assert.equal(result.errors.length, 1);
+	assert.ok(files.get('99_refs/(meta)A.md').content.endsWith('My notes'));
+	assert.ok(files.has('01_meta/(meta)B.md'));
+	assert.ok(files.has('01_meta/(meta)C.md'));
+	assert.equal((await run()).moved, 0);
+});
+
+test('the batch command previews and moves a DOI-less holding only on apply', async () => {
+	const { BatchMetadataModal } = load(new URL('../src/metadata/batch.ts', import.meta.url));
+	const file = new TFile('01_meta/(meta)Book.md', '---\n{"status":"未所蔵"}\n---\n# Notes\nKeep');
+	file.name = '(meta)Book.md';
+	const app = { vault: { getMarkdownFiles: () => [file], cachedRead: f => f.content, read: f => f.content,
+		getAbstractFileByPath: path => path === '99_refs' ? {} : path === file.path ? file : null },
+		fileManager: { renameFile: (f, path) => { f.path = path; } } };
+	const buttons = new Map();
+	const el = () => ({ setText() {}, empty() {}, createEl: el });
+	api.Setting = class {
+		setName() { return this; }
+		setDesc() { return this; }
+		addText(fn) { fn({ setPlaceholder() { return this; }, setValue() { return this; }, onChange() {} }); return this; }
+		addToggle(fn) { fn({ setValue() { return this; }, onChange() {} }); return this; }
+		addButton(fn) {
+			let label;
+			fn({ setButtonText(v) { label = v; return this; }, setCta() { return this; }, onClick(cb) { buttons.set(label, cb); } });
+			return this;
+		}
+	};
+	try {
+		const modal = new BatchMetadataModal(app, () => true);
+		modal.titleEl = el();
+		modal.contentEl = el();
+		await modal.onOpen();
+		await buttons.get('Crossref に照会して確認')();
+		assert.equal(file.path, '01_meta/(meta)Book.md');
+		await buttons.get('一括で反映')();
+		assert.equal(file.path, '99_refs/(meta)Book.md');
+		assert.ok(file.content.endsWith('# Notes\nKeep'));
+	} finally { delete api.Setting; }
+});
+
+test('searching 20,000 authors renders one page and preserves a selected color across searches', async () => {
+	const { AuthorColorModal } = load(new URL('../src/graph/author-colors.ts', import.meta.url));
+	let search;
+	let apply;
+	let result;
+	let added = [];
+	const pickers = [];
+	class Element {
+		createDiv() { return new Element(); }
+		createSpan() { return new Element(); }
+		createEl(tag, options) {
+			const el = new Element();
+			if (options?.cls === 'papedian-author-result') added.push([options.text, el]);
+			if (options?.type === 'color') pickers.push(el);
+			return el;
+		}
+		empty() {}
+		setText() {}
+	}
+	api.Setting = class {
+		controlEl = new Element();
+		setName() { return this; }
+		addText(fn) { fn({ onChange(cb) { search = cb; } }); return this; }
+		addButton(fn) {
+			let text;
+			fn({ buttonEl: {}, setButtonText(value) { text = value; return this; }, setCta() { return this; },
+				onClick(cb) { if (text === 'グラフに反映') apply = cb; } });
+			return this;
+		}
+	};
+	try {
+		const names = Array.from({ length: 20000 }, (_, i) => 'Author ' + String(i).padStart(5, '0'));
+		const file = new TFile('01_meta/Test.md', '');
+		const modal = new AuthorColorModal({ vault: { getMarkdownFiles: () => [file] },
+			metadataCache: { getFileCache: () => ({ frontmatter: { author: names } }) } }, groups => { result = groups; });
+		modal.titleEl = new Element();
+		modal.contentEl = new Element();
+		modal.close = () => {};
+		modal.onOpen();
+		assert.equal(added.length, 30);
+		assert.equal(pickers.length, 0);
+		added = [];
+		search('AUTHOR 19999');
+		assert.deepEqual(added.map(([name]) => name), ['Author 19999']);
+		added[0][1].onclick();
+		pickers[0].value = '#ad5100';
+		pickers[0].oninput();
+		added = [];
+		search('');
+		assert.equal(added.length, 30);
+		assert.equal(pickers.length, 1);
+		await apply();
+		assert.equal(result[0].color.rgb, 0xad5100);
+		assert.match(result[0].query, /19999/);
+	} finally { delete api.Setting; }
+});
+
+test('reading list distinguishes unread, reading, read and unowned using the graph status rules', () => {
+	const { readingState } = load(new URL('../src/graph/status-colors.ts', import.meta.url));
+	const meta = new TFile('01_meta/Title.md', '');
+	assert.equal(readingState(meta, undefined), 'unread');
+	assert.equal(readingState(meta, 'reading'), 'reading');
+	assert.equal(readingState(meta, 'read (2nd)'), 'read');
+	assert.equal(readingState(meta, '未所蔵'), 'unowned');
+	assert.equal(readingState(new TFile('99_refs/(ref)Other.md', ''), undefined), 'unowned');
+});
+
+function citationVault() {
+	const files = new Map();
+	const app = {
+		vault: {
+			getMarkdownFiles: () => [...files.values()], getAbstractFileByPath: path => files.get(path),
+			read: file => file.content, cachedRead: file => file.content,
+			process(file, change) { file.content = change(file.content); },
+		}, metadataCache: { getFileCache: () => ({ links: [{ link: '99_refs/(ref)Old' }], frontmatter: {} }) },
+	};
+	function note(path, props, body = '') {
+		const file = new TFile(path, '---\n' + JSON.stringify(props) + '\n---\n' + body);
+		files.set(path, file);
+		return file;
+	}
+	return { app, note, files };
+}
+
+test('citation import and automatic promotion use the DOI in the synced file, including a conflicting manual selection', async () => {
+	const { saveReferences } = load(new URL('../src/references/save.ts', import.meta.url));
+	const { resolveReferences } = load(new URL('../src/references/unresolved.ts', import.meta.url));
+	const { app, note } = citationVault();
+	const doi = '10.1234/paper';
+	const source = note('01_meta/Source.md', {});
+	const target = note('01_meta/sub/Paper.md', { Doi: doi });
+	const wrong = note('01_meta/Other/Paper.md', { Doi: '10.1234/another' });
+	app.metadataCache.getFileCache = file => ({ frontmatter: { Doi: file === wrong ? doi : '' }, links: [{ link: '99_refs/(ref)Old' }] });
+	const refs = [{ number: '1', text: 'Paper', doi }];
+	await assert.rejects(saveReferences(app, source, undefined, refs, new Map([[doi, wrong]])), /DOI が引用と異なります/);
+	await saveReferences(app, source, undefined, refs);
+	assert.ok(source.content.includes('[[01_meta/sub/Paper]]'));
+	const old = '99_refs/(ref)Old';
+	const row = '- ［2］ [[' + old + '|Paper]] · Paper <!-- papedian-path ' + encodeURIComponent(old) + ' --> <!-- papedian-ref 10.1234%2Fpaper unresolved -->';
+	const second = note('01_meta/Second.md', {}, '# References\n' + row);
+	await resolveReferences(app);
+	assert.ok(second.content.includes('[[' + target.path.slice(0, -3) + ']]'));
+});
+
+test('audit previews portable DOI links, preserves manual prose and fences, and validates changes again on apply', async () => {
+	const { inspectCitationLinks, repairCitationLinks } = load(new URL('../src/references/audit.ts', import.meta.url));
+	const { app, note, files } = citationVault();
+	const makeRow = (link, id, state = 'linked') => '- ［1］ ' + link + ' · Citation · [DOI](<https://doi.org/10.1234/' + id + '>) <!-- papedian-ref 10.1234%2F' + id + ' ' + state + ' -->';
+	const wrong = makeRow('[[Wrong|My label]]', 'a');
+	const fallback = makeRow('[Old](../01_meta/Old.md)', 'b');
+	const ambiguous = makeRow('[[Other]]', 'c');
+	const missing = makeRow('[[Missing]]', 'd');
+	const conflict = makeRow('[[Wrong]]', 'a').replace('doi.org/10.1234/a', 'doi.org/10.1234/d');
+	const section = [wrong, fallback, ambiguous, missing, conflict, 'Manual [[Other]]', '```', wrong, '```', '# Notes', wrong].join('\r\n');
+	const source = note('01_meta/Source.md', {}, '# References\r\n' + section);
+	source.content = source.content.replace(/(?<!\r)\n/g, '\r\n');
+	note('01_meta/Folder/Correct.md', { Doi: '10.1234/a' });
+	note('01_meta/Wrong.md', { Doi: '10.1234/wrong' });
+	note('99_refs/(ref)Book.md', { Doi: '10.1234/b', papedian_key: '10.1234/b' });
+	note('01_meta/C.md', { Doi: '10.1234/c' });
+	note('01_meta/duplicate.md', { Doi: '10.1234/c' });
+	const review = await inspectCitationLinks(app);
+	assert.equal(review.length, 5);
+	assert.equal(review.filter(row => row.replacement).length, 2);
+	assert.ok(review.some(row => row.reason?.includes('複数')));
+	assert.ok(review.some(row => row.reason?.includes('表示 DOI')));
+	const old = source.content;
+	const collision = note('01_meta/new-after-preview.md', { Doi: '10.1234/a' });
+	source.content = source.content.replace(fallback, fallback.replace('Citation', 'Hand edit'));
+	assert.equal(await repairCitationLinks(app, review), 0);
+	files.delete(collision.path);
+	source.content = old;
+	assert.equal(await repairCitationLinks(app, review), 2);
+	const expected = old.replace('[[Wrong|My label]]', '[[01_meta/Folder/Correct|My label]]')
+		.replace(fallback, makeRow('[[99_refs/(ref)Book|Old]]', 'b', 'unresolved')
+			.replace('<!-- papedian-ref', '<!-- papedian-path ' + encodeURIComponent('99_refs/(ref)Book') + ' --> <!-- papedian-ref'));
+	assert.equal(source.content, expected);
+	assert.equal((await inspectCitationLinks(app)).filter(row => row.replacement).length, 0);
 });

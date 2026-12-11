@@ -4,11 +4,12 @@ import { Citation, citationKey } from './citation';
 import { addReferenceLines, hasReferences, ReferenceLine } from './section';
 import { ReferenceLibrary, ensureRefDirectory, stopNotice } from './library';
 import { mapRefRows, moveRefLink, refKey, rekeyRefLine } from './ref-paths';
+import { fileVersion, metaKeys, metaTargets, referenceLink } from './targets';
 import { storageStem } from '../paper-files';
 
 export async function saveReferences(app: App, note: TFile, doi: string | undefined, refs: Iterable<Citation>,
 	targets?: Map<string, TFile | 'create'>, batch?: { library: ReferenceLibrary; active: () => boolean }, online = () => false) {
-	const { vault, fileManager } = app;
+	const { vault } = app;
 	if (!requireApiVersion('1.5.7')) throw new Error('Obsidian の更新が必要です。');
 	const check = (content: string) => {
 		if (!isMetaNote(note) || vault.getAbstractFileByPath(note.path) !== note ||
@@ -17,17 +18,8 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 	const original = await vault.read(note);
 	check(original);
 	if (batch && (!batch.active() || hasReferences(original))) return false;
-	const known = new Map<string, TFile[]>();
-	for (const file of vault.getMarkdownFiles().filter(isMetaNote)) {
-		let props: Record<string, unknown>;
-		let doi: string | undefined;
-		try {
-			props = app.metadataCache.getFileCache(file)?.frontmatter ?? readNoteProperties(await vault.cachedRead(file));
-			doi = storedDoi(props);
-		} catch { continue; }
-		const key = doi ?? (typeof props.citation === 'string' ? citationKey({ number: '', text: props.citation }) : undefined);
-		if (key) known.set(key, [...(known.get(key) ?? []), file]);
-	}
+	const known = await metaTargets(app);
+	const selected: { file: TFile; check: (props: Record<string, unknown>) => boolean; unchanged: () => boolean }[] = [];
 	const rows: ReferenceLine[] = [];
 	const physical = new Map<string, string>();
 	const library = batch?.library ?? new ReferenceLibrary(app, online);
@@ -40,8 +32,14 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 		const key = citationKey(ref);
 		const choice = targets?.get(key);
 		if (choice instanceof TFile) {
-			if (vault.getAbstractFileByPath(choice.path) !== choice) throw new Error('選択したノートを確認してください。');
-			link = fileManager.generateMarkdownLink(choice, note.path);
+			if (choice === note || !isMetaNote(choice)) throw new Error('選択したノートを確認してください。');
+			const compatible = (props: Record<string, unknown>) => {
+				const actual = storedDoi(props);
+				return !ref.doi || !actual || actual === ref.doi;
+			};
+			if (!compatible(readNoteProperties(await vault.read(choice)))) throw new Error('選択したノートの DOI が引用と異なります：' + choice.path);
+			selected.push({ file: choice, check: compatible, unchanged: fileVersion(app, choice) });
+			link = referenceLink(choice, note);
 		} else if (choice === 'create' || known.has(key)) {
 			const matches = known.get(key) ?? [];
 			let file = matches[0];
@@ -56,20 +54,33 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 				file = await vault.create(path, '---\n' + yaml.trimEnd() + '\n---\n\n# Links\n- Source: [[]]\n- Translation: [[]]\n\n# Notes\n');
 				known.set(key, [file]);
 			}
-			if (matches.length <= 1) link = fileManager.generateMarkdownLink(file, note.path);
+			if (matches.length <= 1 && file !== note) {
+				selected.push({ file, check: props => metaKeys(props).includes(key), unchanged: fileVersion(app, file) });
+				link = referenceLink(file, note);
+			}
 		}
 		if (batch && !batch.active()) return false;
 		if (link) rows.push({ ref, link });
 		else {
 			const file = await library.get(ref);
+			selected.push({ file, check: props => typeof props.papedian_key === 'string' && refKey(props.papedian_key) === key &&
+				(!ref.doi || storedDoi(props) === ref.doi), unchanged: fileVersion(app, file) });
 			physical.set(key, file.path.slice(0, -3));
 			const label = (ref.title || ref.text).replace(/[[\]|<>\r\n]/g, ' ').trim();
 			rows.push({ ref, link: '[[' + file.path.slice(0, -3) + (label ? '|' + label : '') + ']]', unresolved: true });
 		}
 	}
+	for (const target of selected) {
+		const { file } = target;
+		const props = readNoteProperties(await vault.read(file));
+		if (!target.unchanged() || !target.check(props)) {
+			throw new Error('引用先が変更されました。確認して再試行してください：' + file.path);
+		}
+	}
 	let changed = false;
 	if (requireApiVersion('1.5.7')) await vault.process(note, content => {
 		check(content);
+		if (selected.some(target => !target.unchanged())) throw new Error('引用先が変更されました。再試行してください。');
 		if (batch && (!batch.active() || hasReferences(content))) return content;
 		// Bring older rows to the current key first so that re-imported
 		// citations are recognised instead of being added a second time.

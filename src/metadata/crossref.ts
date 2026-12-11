@@ -66,15 +66,14 @@ function paced<T>(task: () => Promise<T>): Promise<T> {
 	return run;
 }
 
-export async function lookupRecord(doi: string) {
+export async function lookupRecord(doi: string, enabled = () => true) {
 	const url = 'https://api.crossref.org/works/' + encodeURIComponent(doi).replace('%2F', '/');
-	let response: Awaited<ReturnType<typeof requestUrl>>;
-	try {
-		response = await paced(() => requestUrl({ url, headers: { Accept: 'application/json' }, throw: false }));
-	} catch (error) {
-		throw new CrossrefUnavailable('Crossref に接続できませんでした（' + String(error) + '）。');
-	}
-	if (response.status === 404) throw new Error('この DOI は Crossref で見つかりませんでした。');
+	const response = await paced(async () => {
+		if (!enabled()) throw new Error('Crossref への照会を取り消しました。');
+		try { return await requestUrl({ url, headers: { Accept: 'application/json' }, throw: false }); }
+		catch (error) { throw new CrossrefUnavailable('Crossref に接続できませんでした（' + String(error) + '）。'); }
+	});
+	if (response.status === 404) throw new Error('この DOI は Crossref で見つかりませんでした。原本や出版社のページで DOI を確認してください。');
 	if (response.status === 429) throw new CrossrefUnavailable('Crossref から照会が多すぎると通知されました（HTTP 429）。時間をおいて再実行してください。');
 	if (response.status >= 500) throw new CrossrefUnavailable(`Crossref が応答できない状態です（HTTP ${response.status}）。時間をおいて再実行してください。`);
 	if (response.status !== 200) throw new Error(`Crossref が応答エラーを返しました（HTTP ${response.status}）。`);
@@ -83,6 +82,6 @@ export async function lookupRecord(doi: string) {
 	return { work, references: object(object(json).message).reference };
 }
 
-export async function lookupWork(doi: string): Promise<PaperMetadata> {
-	return (await lookupRecord(doi)).work;
+export async function lookupWork(doi: string, enabled = () => true): Promise<PaperMetadata> {
+	return (await lookupRecord(doi, enabled)).work;
 }

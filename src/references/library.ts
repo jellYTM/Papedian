@@ -68,7 +68,7 @@ export class ReferenceLibrary {
 		let work: PaperMetadata | undefined;
 		if (ref.doi && !this.stopped && this.online() && !this.checked.has(key) && props.papedian_crossref !== ref.doi) {
 			this.checked.add(key);
-			try { work = await lookupWork(ref.doi); }
+			try { work = await lookupWork(ref.doi, this.online); }
 			catch (error) {
 				this.failures++;
 				if (error instanceof CrossrefUnavailable) this.stopped = error.message;

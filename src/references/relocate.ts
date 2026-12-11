@@ -36,7 +36,10 @@ export async function relocateRefs(app: App, moves: RefMove[], active: () => boo
 	const destinations = new Map<string, { file: TFile; key: string }>();
 	for (const file of app.vault.getMarkdownFiles()) {
 		if (!file.path.startsWith(REF_DIRECTORY + '/(ref)')) continue;
-		const props = readNoteProperties(await app.vault.cachedRead(file));
+		if (!active()) break;
+		let props: Record<string, unknown>;
+		try { props = readNoteProperties(await app.vault.cachedRead(file)); }
+		catch (error) { errors.push(file.path + '：' + String(error)); continue; }
 		const old = OLD_REF_DIRECTORY + '/' + file.name.slice(0, -3);
 		if (typeof props.papedian_key === 'string' && !app.vault.getAbstractFileByPath(old + '.md')) {
 			destinations.set(old, { file, key: props.papedian_key });

@@ -29,7 +29,7 @@ export class ReferenceModal extends Modal {
 			if (this.closed) return;
 			if (this.enabled() && this.doi) {
 				this.contentEl.setText('Crossref に照会しています…');
-				const record = this.record?.doi === this.doi ? this.record : await lookupRecord(this.doi);
+				const record = this.record?.doi === this.doi ? this.record : await lookupRecord(this.doi, () => !this.closed && this.enabled());
 				this.merge(crossrefCitations(record.references));
 				this.render(this.refs.size ? '' : 'Crossref に取得できる参考文献がありません。');
 			} else this.render('参考文献を貼り付けてください。自動取得には設定の有効化と引用元の DOI が必要です。');

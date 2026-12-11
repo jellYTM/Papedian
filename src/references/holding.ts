@@ -2,6 +2,7 @@ import { App, requireApiVersion, TFile } from 'obsidian';
 import type { ExistingMeta } from '../import-paper';
 import { isMetaNote, readNoteProperties, storedDoi } from '../metadata/note';
 import { pdfDois } from '../metadata/pdf';
+import { metaTargets } from './targets';
 import { fillPaperLinks } from '../paper-files';
 
 export function existingMeta(app: App, file: TFile, doi?: string): ExistingMeta {
@@ -34,12 +35,12 @@ export async function matchHolding(app: App, paper: TFile) {
 	const stubs = app.vault.getMarkdownFiles().filter(file => isMetaNote(file) &&
 		app.metadataCache.getFileCache(file)?.frontmatter?.status === '未所蔵');
 	if (!stubs.length) return;
-	const ids = await pdfDois(app, paper).catch((): string[] => []);
+	const ids = await pdfDois(app, paper, true).catch((): string[] => []);
 	if (ids.length !== 1) return;
-	const matches = stubs.filter(file => {
-		try { return storedDoi(app.metadataCache.getFileCache(file)?.frontmatter ?? {}) === ids[0]; }
-		catch { return false; }
-	});
-	if (matches.length === 1 && matches[0]) return existingMeta(app, matches[0], ids[0]);
+	const matches = (await metaTargets(app)).get(ids[0]!) ?? [];
+	const match = matches.length === 1 ? matches[0] : undefined;
+	if (match && readNoteProperties(await app.vault.cachedRead(match)).status === '未所蔵') {
+		return existingMeta(app, match, ids[0]);
+	}
 	return undefined;
 }

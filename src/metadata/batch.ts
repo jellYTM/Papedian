@@ -1,6 +1,7 @@
 import { App, Modal, Notice, requireApiVersion, Setting, TFile } from 'obsidian';
 import { Citation, crossrefCitations } from '../references/citation';
 import { ReferenceLibrary } from '../references/library';
+import { planRefMove, RefMove, relocateRefs } from '../references/relocate';
 import { referenceWrites } from '../references/ref-paths';
 import { saveReferences } from '../references/save';
 import { hasReferences } from '../references/section';
@@ -8,7 +9,7 @@ import { fillMissingPaperLinks } from '../repair-paper-links';
 import { CrossrefUnavailable, lookupRecord, PaperMetadata } from './crossref';
 import { MetadataEditor } from './editor';
 import { normalizeDoi } from './doi';
-import { applyWork, fieldIsEmpty, isMetaNote, missingProperties, readNoteProperties, storedDoi } from './note';
+import { applyWork, fieldIsEmpty, isMetaNote, missingProperties, OLD_REF_DIRECTORY, readNoteProperties, storedDoi } from './note';
 import { pdfDois, sourcePdf } from './pdf';
 
 interface BatchRow {
@@ -41,7 +42,7 @@ export async function previewPaper(app: App, row: BatchRow, doi: string, enabled
 		return result;
 	}
 	if (!enabled()) throw new Error('Crossref への照会が無効です。');
-	const record = await lookupRecord(doi);
+	const record = await lookupRecord(doi, enabled);
 	result.work = record.work;
 	result.editor = new MetadataEditor(props, record.work);
 	result.fields = Object.keys(missingProperties(props, record.work));
@@ -56,6 +57,8 @@ export class BatchMetadataModal extends Modal {
 	private closed = false;
 	private rows: BatchRow[] = [];
 	private problems: string[] = [];
+	private moves: RefMove[] = [];
+	private moveSelected = true;
 
 	constructor(app: App, private enabled: () => boolean, private lookupCited = () => false) { super(app); }
 
@@ -67,7 +70,7 @@ export class BatchMetadataModal extends Modal {
 			this.contentEl.setText('Obsidian 1.5.7 以降で Papedian の Crossref 設定を有効にしてください。');
 			return;
 		}
-		const files = this.app.vault.getMarkdownFiles().filter(isMetaNote).sort((a, b) =>
+		const files = this.app.vault.getMarkdownFiles().filter(file => file.path.startsWith(OLD_REF_DIRECTORY + '/') || isMetaNote(file)).sort((a, b) =>
 			a.name.localeCompare(b.name, 'ja', { numeric: true }) || a.path.localeCompare(b.path));
 		const progress = this.contentEl.createEl('p');
 		for (const file of files) {
@@ -75,10 +78,14 @@ export class BatchMetadataModal extends Modal {
 			progress.setText('DOI を確認中：' + file.name);
 			try {
 				const content = await this.app.vault.cachedRead(file);
-				const stored = storedDoi(readNoteProperties(content));
+				const props = readNoteProperties(content);
+				const move = planRefMove(file, props);
+				if (move) this.moves.push(move);
+				if (!isMetaNote(file)) continue;
+				const stored = storedDoi(props);
 				let input = stored ?? '';
 				let hint = stored ? '登録済み' : '';
-				if (!stored) {
+				if (!stored && props.status !== '未所蔵') {
 					const pdf = sourcePdf(this.app, file, content);
 					if (pdf) {
 						const ids = await pdfDois(this.app, pdf).catch((): string[] => []);
@@ -94,19 +101,23 @@ export class BatchMetadataModal extends Modal {
 
 	private form() {
 		this.contentEl.empty();
-		this.contentEl.createEl('p', { text: 'DOI を確認してください。空欄の論文はリンク補完も含めてスキップします。登録済み DOI も欄を空にすると今回の対象から外せます。' });
+		this.contentEl.createEl('p', { text: '空欄の行は書誌情報・リンク補完をスキップします。未所蔵ノートの移動は下のスイッチで選択できます。' });
 		for (const row of this.rows) {
 			new Setting(this.contentEl).setName(row.file.path).setDesc(row.hint).addText(t =>
 				t.setPlaceholder('DOI').setValue(row.input).onChange(v => { row.input = v.trim(); }));
 		}
 		for (const problem of this.problems) this.contentEl.createEl('p', { text: problem });
-		if (!this.rows.length) { this.contentEl.createEl('p', { text: '対象のメタノートがありません。' }); return; }
+		if (this.moves.length) {
+			new Setting(this.contentEl).setName(`未所蔵・旧引用ノート ${this.moves.length} 件を 99_refs/ に移動`)
+				.addToggle(t => t.setValue(this.moveSelected).onChange(value => { this.moveSelected = value; }));
+		}
+		if (!this.rows.length && !this.moves.length) { this.contentEl.createEl('p', { text: '対象のメタノートがありません。' }); return; }
 		new Setting(this.contentEl).addButton(b => b.setButtonText('Crossref に照会して確認').setCta().onClick(() => this.preview()));
 	}
 
 	private async preview() {
 		const selected = this.rows.filter(r => r.input);
-		if (!selected.length) { new Notice('処理する DOI を1件以上入力してください。'); return; }
+		if (!selected.length && !(this.moveSelected && this.moves.length)) { new Notice('処理する DOI を1件以上入力してください。'); return; }
 		for (const row of selected) {
 			const doi = normalizeDoi(row.input);
 			if (!doi || (row.stored && doi !== row.stored)) {
@@ -121,7 +132,7 @@ export class BatchMetadataModal extends Modal {
 		// After Crossref refuses or fails, papers that need a lookup are skipped.
 		const lookup = () => {
 			if (stopped) throw new Error('Crossref への照会を中止したため未確認');
-			return this.enabled();
+			return !this.closed && this.enabled();
 		};
 		for (const row of selected) {
 			if (this.closed) return;
@@ -140,6 +151,11 @@ export class BatchMetadataModal extends Modal {
 		this.contentEl.empty();
 		this.contentEl.createEl('p', { text: `${selected.length} 件を確認しました。反映時に原本と翻訳へのリンクも補完します。` });
 		if (stopped) this.contentEl.createEl('p', { cls: 'mod-warning', text: 'Crossref への照会を途中で中止しました：' + stopped });
+		if (this.moveSelected && this.moves.length) {
+			const details = this.contentEl.createEl('details');
+			details.createEl('summary', { text: `99_refs/ への移動予定：${this.moves.length} 件` });
+			for (const move of this.moves) details.createEl('p', { text: move.from + ' → ' + move.to });
+		}
 		for (const item of previews) {
 			const details = this.contentEl.createEl('details');
 			details.createEl('summary', { text: [item.row.file.name, item.work?.title, item.message].filter(Boolean).join(' · ') });
@@ -151,10 +167,10 @@ export class BatchMetadataModal extends Modal {
 			}
 		}
 		new Setting(this.contentEl).addButton(b => b.setButtonText('入力に戻る').onClick(() => this.form()))
-			.addButton(b => b.setButtonText('一括で反映').setCta().onClick(() => this.apply(previews)));
+			.addButton(b => b.setButtonText('一括で反映').setCta().onClick(() => this.apply(previews, !!stopped)));
 	}
 
-	private async apply(items: Preview[]) {
+	private async apply(items: Preview[], lookupStopped: boolean) {
 		if (referenceWrites.has(this.app)) { new Notice('別の参考文献を更新中です。'); return; }
 		const reviewed = new Map<Preview, ReturnType<MetadataEditor['review']>>();
 		for (const item of items) {
@@ -165,6 +181,12 @@ export class BatchMetadataModal extends Modal {
 		this.contentEl.empty();
 		const progress = this.contentEl.createEl('p');
 		try {
+			if (this.moveSelected) {
+				const result = await relocateRefs(this.app, this.moves, () => !this.closed);
+				if (this.closed) return;
+				if (result.moved) this.contentEl.createEl('p', { text: `99_refs/ へ ${result.moved} 件移動しました。` });
+				for (const error of result.errors) this.contentEl.createEl('p', { text: error });
+			}
 			let library: ReferenceLibrary | undefined;
 			for (const item of items) {
 				if (this.closed) return;
@@ -180,7 +202,7 @@ export class BatchMetadataModal extends Modal {
 					if (this.closed) return;
 					if (item.refs.length) {
 						if (!library) {
-							const index = new ReferenceLibrary(this.app, () => !this.closed && this.lookupCited());
+							const index = new ReferenceLibrary(this.app, () => !lookupStopped && !this.closed && this.lookupCited());
 							await index.load();
 							library = index;
 						}
@@ -191,11 +213,13 @@ export class BatchMetadataModal extends Modal {
 				} catch (error) { messages.push(String(error)); }
 				if (this.closed) return;
 				try {
-					messages.push(await fillMissingPaperLinks(this.app, file) ? 'リンクを補完' : 'リンク記入済み');
+					const props = readNoteProperties(await this.app.vault.cachedRead(file));
+					if (props.status !== '未所蔵') messages.push(await fillMissingPaperLinks(this.app, file) ? 'リンクを補完' : 'リンク記入済み');
 				} catch (error) { messages.push(String(error)); }
 				if (!this.closed) this.contentEl.createEl('p', { text: file.name + '：' + messages.join('／') });
 			}
 			progress.setText('一括処理が完了しました。');
-		} finally { referenceWrites.delete(this.app); }
+		} catch (error) { if (!this.closed) progress.setText(String(error)); }
+		finally { referenceWrites.delete(this.app); }
 	}
 }

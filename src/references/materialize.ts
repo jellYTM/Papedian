@@ -7,7 +7,7 @@ import { mapRefRows, moveRefLink, refKey, rekeyRefLine, referenceWrites, RefRow 
 import { resolveReferences } from './unresolved';
 
 function citation(row: RefRow, line: string): Citation {
-	const text = (row.label || row.key.replace(/^text:/, '')).split(row.key).join(refKey(row.key));
+	const text = row.label && row.label !== row.key ? row.label : refKey(row.key).replace(/^text:/, '');
 	const ref: Citation = { number: '', text, doi: normalizeDoi(row.key) };
 	const encoded = line.match(/<!-- papedian-bib (\S+) -->/)?.[1];
 	if (encoded) {
@@ -49,7 +49,7 @@ export async function materializeReferences(app: App, online: () => boolean, act
 	if (referenceWrites.has(app)) throw new Error('別の参考文献を更新中です。');
 	referenceWrites.add(app);
 	try {
-		await resolveReferences(app);
+		await resolveReferences(app, active);
 		const library = new ReferenceLibrary(app, online);
 		await library.load();
 		const plans: [TFile, Map<string, RefRow>][] = [];

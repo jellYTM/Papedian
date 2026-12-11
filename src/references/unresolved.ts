@@ -1,32 +1,39 @@
 import { App, Notice, Plugin, requireApiVersion, TFile } from 'obsidian';
-import { isMetaNote, storedDoi } from '../metadata/note';
-import { citationKey } from './citation';
+import { isMetaNote, readNoteProperties } from '../metadata/note';
+import { fileVersion, metaKeys, metaTargets, referenceLink } from './targets';
 import { mapRefRows, refKey, REF_PREFIX } from './ref-paths';
 
-export async function resolveReferences(app: App) {
-	const targets = new Map<string, TFile | null>();
-	const sources: TFile[] = [];
-	for (const file of app.vault.getMarkdownFiles().filter(isMetaNote)) {
-		const cache = app.metadataCache.getFileCache(file);
-		if (cache?.links?.some(link => link.link.startsWith(REF_PREFIX) || link.link.startsWith('99_refs/(ref)') || link.link.startsWith('03_refs/(ref)'))) sources.push(file);
-		const props = cache?.frontmatter;
-		if (!props) continue;
-		let doi: string | undefined;
-		try { doi = storedDoi(props); } catch { continue; }
-		const keys = doi ? [doi] : [];
-		if (typeof props.citation === 'string') keys.push(citationKey({ number: '', text: props.citation }));
-		for (const key of keys) targets.set(key, targets.has(key) ? null : file);
-	}
-	if (!targets.size) return;
+export async function resolveReferences(app: App, active = () => true) {
+	if (!requireApiVersion('1.5.7')) return;
+	const sources = app.vault.getMarkdownFiles().filter(file => isMetaNote(file) &&
+		app.metadataCache.getFileCache(file)?.links?.some(link =>
+			[REF_PREFIX, '99_refs/(ref)', '03_refs/(ref)', '(ref)'].some(prefix => link.link.startsWith(prefix))));
+	if (!sources.length) return;
+	const targets = await metaTargets(app, file => app.vault.cachedRead(file));
 	for (const source of sources) {
+		if (!active()) return;
+		const current = await app.vault.cachedRead(source);
+		const candidates = new Map<string, TFile>();
+		mapRefRows(current, (line, row) => {
+			const key = refKey(row.key);
+			const files = targets.get(key);
+			if (files?.length === 1 && files[0] && files[0] !== source) candidates.set(key, files[0]);
+			return line;
+		});
+		const verified = new Map<string, { link: string; unchanged: () => boolean }>();
+		for (const [key, file] of candidates) {
+			const unchanged = fileVersion(app, file);
+			const props = readNoteProperties(await app.vault.read(file));
+			if (metaKeys(props).includes(key)) verified.set(key, { link: referenceLink(file, source), unchanged });
+		}
+		if (!verified.size) continue;
 		const update = (content: string) => mapRefRows(content, (line, row) => {
-			const file = targets.get(refKey(row.key));
-			if (!file || file === source) return line;
-			return line.replace(row.link, () => app.fileManager.generateMarkdownLink(file, source.path))
+			const target = verified.get(refKey(row.key));
+			if (!active() || !target?.unchanged()) return line;
+			return line.replace(row.link, () => target.link)
 				.replace(/<!-- papedian-path \S+ --> /, '').replace(/ unresolved -->$/, ' linked -->');
 		});
-		const current = await app.vault.cachedRead(source);
-		if (update(current) === current) continue;
+		if (!active() || update(current) === current) continue;
 		if (requireApiVersion('1.5.7')) await app.vault.process(source, update);
 	}
 }
@@ -44,7 +51,7 @@ export function registerReferenceResolution(plugin: Plugin) {
 		try {
 			while (pending && active) {
 				pending = false;
-				await resolveReferences(plugin.app);
+				await resolveReferences(plugin.app, () => active);
 			}
 		} catch (error) {
 			new Notice('参考文献リンクを更新できませんでした。' + String(error));

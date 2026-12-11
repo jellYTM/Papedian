@@ -89,6 +89,7 @@ function fixture(properties, candidates = [doi]) {
 	const app = {
 		vault: {
 			read: async () => '# Links\n- Source: [[]]\n# Notes\nMy notes',
+			getFiles: () => [],
 			readBinary: async file => { assert.equal(file, pdf); return new ArrayBuffer(1); },
 			getAbstractFileByPath(path) {
 				if (path === note.path) return note;
@@ -169,7 +170,7 @@ test('can enter a DOI and save metadata even if the PDF cannot be opened', async
 test('prefer the Source link over a PDF inferred from the meta note name', () => {
 	const { app, load, obsidian } = fixture({});
 	const explicit = Object.assign(new TFile(), { extension: 'pdf' });
-	app.metadataCache.getFileCache = () => ({ links: [{ position: { start: { line: 1 } }, link: 'another.pdf' }] });
+	app.metadataCache.getFileCache = () => ({ links: [{ position: { start: { line: 1 } }, original: '[[stale.pdf]]', link: 'stale.pdf' }] });
 	obsidian.parseLinktext = path => ({ path });
 	app.metadataCache.getFirstLinkpathDest = (path, owner) => {
 		assert.equal(path, 'another.pdf');
@@ -177,6 +178,8 @@ test('prefer the Source link over a PDF inferred from the meta note name', () =>
 		return explicit;
 	};
 	assert.equal(load('pdf').sourcePdf(app, note, '# Links\n- Source: [[another.pdf]]'), explicit);
+	app.vault.getFiles = () => [{ name: 'another.pdf' }, { name: 'Another.pdf' }];
+	assert.equal(load('pdf').sourcePdf(app, note, '# Links\n- Source: [[another.pdf]]'), undefined);
 });
 
 test('disabled lookup, missing record and conflicting metadata never write a note', async () => {
@@ -225,4 +228,21 @@ test('a concurrent edit to a corrected field prevents a partial metadata write',
 	props.title = 'Concurrent title';
 	await buttons.get('書誌情報を反映')();
 	assert.deepEqual(props, { Doi: doi, title: 'Concurrent title' });
+});
+
+test('automatic holding matching requires a DOI in a document identifier field', async () => {
+	const { app, load, obsidian } = fixture({});
+	const { pdfDois } = load('pdf');
+	let identifier;
+	obsidian.loadPdfJs = async () => ({ getDocument: () => ({
+		promise: Promise.resolve({
+			getMetadata: async () => ({ metadata: { get: key => key === 'prism:doi' ? identifier : null }, info: { Subject: 'Ref ' + doi } }),
+			getPage: async () => ({ getTextContent: async () => ({ items: [{ str: doi }] }) }),
+		}),
+		destroy() {},
+	}) });
+	assert.deepEqual(await pdfDois(app, pdf), [doi]);
+	assert.deepEqual(await pdfDois(app, pdf, true), []);
+	identifier = 'https://doi.org/' + doi;
+	assert.deepEqual(await pdfDois(app, pdf, true), [doi]);
 });
