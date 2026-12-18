@@ -1,6 +1,8 @@
 import { App, PluginSettingTab, Setting } from 'obsidian';
 import type Papedian from './main';
 
+import type { GraphSnapshot } from './graph/history';
+import type { Highlight } from './graph/highlight';
 import type { YearGroup, YearRange } from './graph/year-colors';
 
 export interface PapedianSettings {
@@ -8,6 +10,9 @@ export interface PapedianSettings {
 	lookupCited?: boolean;
 	yearGroups?: YearGroup[];
 	yearRange?: YearRange;
+	graphPresets?: GraphSnapshot[];
+	graphHistory?: GraphSnapshot[];
+	graphHighlight?: Highlight;
 }
 
 export const DEFAULT_SETTINGS: PapedianSettings = {

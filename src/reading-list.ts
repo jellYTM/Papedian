@@ -56,7 +56,7 @@ class ReadingList extends ItemView {
 export function registerReadingList(plugin: Plugin) {
 	plugin.registerView(viewType, leaf => new ReadingList(leaf));
 	plugin.addCommand({
-		id: 'show-reading-list', name: '読書状態別の論文一覧を開く',
+		id: 'show-reading-list', name: '【読書状況の確認】未読・読書中・既読の一覧を開く',
 		callback: async () => {
 			const workspace = plugin.app.workspace;
 			try {

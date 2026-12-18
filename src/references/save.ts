@@ -1,10 +1,12 @@
+import { processCitations } from './cleanup';
 import { App, Notice, requireApiVersion, stringifyYaml, TFile } from 'obsidian';
 import { isMetaNote, readNoteProperties, storedDoi, REF_DIRECTORY } from '../metadata/note';
 import { Citation, citationKey } from './citation';
 import { addReferenceLines, hasReferences, ReferenceLine } from './section';
-import { ReferenceLibrary, ensureRefDirectory, stopNotice } from './library';
-import { mapRefRows, moveRefLink, refKey, rekeyRefLine } from './ref-paths';
+import { ReferenceLibrary, stopNotice } from './library';
+import { mapReferenceSection, mapRefRows, moveRefLink, refKey, rekeyRefLine } from './ref-paths';
 import { fileVersion, metaKeys, metaTargets, referenceLink } from './targets';
+import { createReference } from './create';
 import { storageStem } from '../paper-files';
 
 export async function saveReferences(app: App, note: TFile, doi: string | undefined, refs: Iterable<Citation>,
@@ -18,6 +20,15 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 	const original = await vault.read(note);
 	check(original);
 	if (batch && (!batch.active() || hasReferences(original))) return false;
+	const confirmed = new Set<string>();
+	mapReferenceSection(original, line => {
+		const marker = line.match(/<!-- papedian-match (\S+) --> <!-- papedian-ref (\S+) (?:linked|unresolved) -->$/);
+		if (marker?.[1] && marker[2]) {
+			confirmed.add(marker[1]);
+			confirmed.add(marker[2]);
+		}
+		return line;
+	});
 	const known = await metaTargets(app);
 	const selected: { file: TFile; check: (props: Record<string, unknown>) => boolean; unchanged: () => boolean }[] = [];
 	const rows: ReferenceLine[] = [];
@@ -30,6 +41,7 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 		if (ref.doi && ref.doi === doi) continue;
 		let link: string | undefined;
 		const key = citationKey(ref);
+		if (confirmed.has(encodeURIComponent(key))) continue;
 		const choice = targets?.get(key);
 		if (choice instanceof TFile) {
 			if (choice === note || !isMetaNote(choice)) throw new Error('選択したノートを確認してください。');
@@ -45,13 +57,9 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 			let file = matches[0];
 			if (!file) {
 				const safe = storageStem(ref.title || ref.text || ref.doi || '', vault.adapter);
-				await ensureRefDirectory(app);
 				const base = REF_DIRECTORY + '/(meta)' + safe;
-				let path = base + '.md';
-				let n = 2;
-				while (vault.getAbstractFileByPath(path)) path = base + ' (' + n++ + ').md';
 				const yaml = stringifyYaml({ title: ref.title || '', ...(ref.author && { author: [ref.author] }), ...(ref.year && { year: ref.year }), Doi: ref.doi || '', status: '未所蔵', citation: ref.text });
-				file = await vault.create(path, '---\n' + yaml.trimEnd() + '\n---\n\n# Links\n- Source: [[]]\n- Translation: [[]]\n\n# Notes\n');
+				file = await createReference(app, base, key, '---\n' + yaml.trimEnd() + '\n---\n\n# Links\n- Source: [[]]\n- Translation: [[]]\n\n# Notes\n');
 				known.set(key, [file]);
 			}
 			if (matches.length <= 1 && file !== note) {
@@ -78,7 +86,7 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 		}
 	}
 	let changed = false;
-	if (requireApiVersion('1.5.7')) await vault.process(note, content => {
+	await processCitations(app, note, content => {
 		check(content);
 		if (selected.some(target => !target.unchanged())) throw new Error('引用先が変更されました。再試行してください。');
 		if (batch && (!batch.active() || hasReferences(content))) return content;

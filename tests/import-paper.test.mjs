@@ -253,3 +253,48 @@ test('concurrent imports with the same destination cannot overwrite one another'
 	assert.equal(entries.get(target + '/A.pdf'), paper);
 	assert.ok(entries.has('00_inbox/A.pdf'));
 });
+
+const setupModule = {};
+const setupSource = readFileSync(new URL('../src/setup.ts', import.meta.url), 'utf8');
+compileFunction(ts.transpileModule(setupSource, {
+	compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
+}).outputText, ['exports', 'require'])(setupModule, id => {
+	if (id === './import-paper') return importerModule;
+	if (id === './metadata/note') return { REF_DIRECTORY: '99_refs' };
+	assert.equal(id, 'obsidian');
+	return { TFile, TFolder };
+});
+
+test('setup prepares an empty vault for the first import and keeps customized templates on rerun', async () => {
+	const { entries, vault, importer, addFile } = fixture();
+	entries.clear();
+	assert.equal(await setupModule.setupVault(vault), 8);
+	for (const path of ['00_inbox', '01_meta', '02_assets', template, '99_refs', '99_templates']) {
+		assert.ok(entries.get(path) instanceof TFolder);
+	}
+	const file = await importer.run(addFile('00_inbox/A.pdf'));
+	const content = await vault.read(file);
+	assert.match(content, /status: unread/);
+	assert.ok(content.includes('- Source: [[02_assets/A/A.pdf]]'));
+	assert.ok(content.includes('- Translation: [[02_assets/A/(translate)A.md]]'));
+	assert.ok(content.includes('# Notes\n\n# References'));
+	assert.ok(entries.has('02_assets/A/A.pdf'));
+	entries.get(metaTemplate).data = Buffer.from('My custom template');
+	assert.equal(await setupModule.setupVault(vault), 0);
+	assert.equal(await vault.read(entries.get(metaTemplate)), 'My custom template');
+});
+
+test('setup detects wrong types before writing and resumes after an interrupted template write', async () => {
+	const { entries, vault, addFile } = fixture();
+	entries.clear();
+	addFile('01_meta');
+	await assert.rejects(setupModule.setupVault(vault), /01_meta/);
+	assert.equal(entries.size, 1);
+	entries.clear();
+	const create = vault.create;
+	vault.create = () => { throw new Error('No space'); };
+	await assert.rejects(setupModule.setupVault(vault), /No space/);
+	vault.create = create;
+	assert.equal(await setupModule.setupVault(vault), 2);
+	assert.equal(entries.size, 8);
+});

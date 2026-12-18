@@ -1,3 +1,4 @@
+import { cleanPromotedRefs, processCitations } from './cleanup';
 import { App, Notice, Plugin, requireApiVersion, TFile } from 'obsidian';
 import { isMetaNote, readNoteProperties } from '../metadata/note';
 import { fileVersion, metaKeys, metaTargets, referenceLink } from './targets';
@@ -34,7 +35,7 @@ export async function resolveReferences(app: App, active = () => true) {
 				.replace(/<!-- papedian-path \S+ --> /, '').replace(/ unresolved -->$/, ' linked -->');
 		});
 		if (!active() || update(current) === current) continue;
-		if (requireApiVersion('1.5.7')) await app.vault.process(source, update);
+		await processCitations(app, source, update);
 	}
 }
 
@@ -51,6 +52,8 @@ export function registerReferenceResolution(plugin: Plugin) {
 		try {
 			while (pending && active) {
 				pending = false;
+				const count = await cleanPromotedRefs(plugin.app, () => active);
+				if (count) new Notice('移行済みの引用ノート ' + count + ' 件を保管庫のゴミ箱に移動しました。');
 				await resolveReferences(plugin.app, () => active);
 			}
 		} catch (error) {

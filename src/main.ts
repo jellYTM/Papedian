@@ -1,13 +1,17 @@
 import { Modal, Notice, Plugin, TFile } from 'obsidian';
 import { BatchMetadataModal } from './metadata/batch';
 import { registerReadingList } from './reading-list';
+import { registerPaperSidebar } from './paper-sidebar';
 import { registerGraphCommands } from './graph/commands';
 import { MaterializeModal, materializeWithProgress, pendingReferences } from './references/materialize';
 import { PaperImporter } from './import-paper';
+import { registerSetup } from './setup';
 import { InboxPicker } from './inbox-picker';
 import { DEFAULT_SETTINGS, PapedianSettings, PapedianSettingTab } from './settings';
 import { MetadataModal } from './metadata/modal';
 import { isMetaNote } from './metadata/note';
+import { MatchModal } from './references/match-modal';
+import { CleanupModal } from './references/cleanup-modal';
 import { CitationAuditModal } from './references/audit-modal';
 import { ReferenceModal } from './references/modal';
 import { registerReferenceResolution } from './references/unresolved';
@@ -20,6 +24,7 @@ export default class Papedian extends Plugin {
 	async onload() {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<PapedianSettings>);
 		this.addSettingTab(new PapedianSettingTab(this.app, this));
+		registerSetup(this);
 		registerReferenceResolution(this);
 		const importer = new PaperImporter(this.app, file => matchHolding(this.app, file));
 		const enabled = () => this.settings.crossrefEnabled === true;
@@ -50,7 +55,7 @@ export default class Papedian extends Plugin {
 		});
 		this.addCommand({
 			id: 'materialize-cited-papers',
-			name: '引用先を専用フォルダに保存・補完',
+			name: '【補完・修復】引用先ノートを作成・更新する',
 			callback: async () => {
 				const run = () => materializeWithProgress(this.app, lookupCited, () => active);
 				try {
@@ -65,22 +70,33 @@ export default class Papedian extends Plugin {
 			},
 		});
 		this.addCommand({
+			id: 'match-citations-without-doi',
+			name: '【補完・修復】DOI のない引用をタイトルで照合する',
+			callback: () => show(new MatchModal(this.app)),
+		});
+		this.addCommand({
+			id: 'cleanup-retired-refs',
+			name: '【補完・修復】移行済みの空の引用ノートを整理する',
+			callback: () => show(new CleanupModal(this.app)),
+		});
+		this.addCommand({
 			id: 'audit-citation-links',
-			name: '引用リンクと DOI を確認・修復',
+			name: '【補完・修復】DOI で引用リンクを確認・修正する',
 			callback: () => show(new CitationAuditModal(this.app)),
 		});
 		registerGraphCommands(this, show);
 		registerReadingList(this);
+		registerPaperSidebar(this);
 		this.addCommand({
 			id: 'batch-complete-papers',
-			name: '論文情報・参考文献・リンクを一括補完',
+			name: '【補完・修復】書誌情報・参考文献・リンクを一括補完する',
 			callback: () => {
 				show(new BatchMetadataModal(this.app, enabled, lookupCited));
 			},
 		});
 		this.addCommand({
 			id: 'repair-paper-links',
-			name: '原本と翻訳ノートのリンクを補完',
+			name: '【補完・修復】原本と翻訳へのリンクを補う',
 			checkCallback: checking => {
 				const note = this.app.workspace.getActiveFile();
 				if (!isMetaNote(note)) return false;
@@ -90,7 +106,7 @@ export default class Papedian extends Plugin {
 		});
 		this.addCommand({
 			id: 'attach-unowned-paper',
-			name: '未所蔵ノートに原本を取り込む',
+			name: '【論文の追加】未所蔵ノートに原本を取り込む',
 			checkCallback: checking => {
 				const note = this.app.workspace.getActiveFile();
 				if (!isMetaNote(note) || this.app.metadataCache.getFileCache(note)?.frontmatter?.status !== '未所蔵') return false;
@@ -102,7 +118,7 @@ export default class Papedian extends Plugin {
 		});
 		this.addCommand({
 			id: 'import-paper-references',
-			name: '参考文献を取り込む',
+			name: '【補完・修復】この論文の参考文献を追加する',
 			checkCallback: checking => {
 				const note = this.app.workspace.getActiveFile();
 				if (!isMetaNote(note)) return false;
@@ -112,14 +128,14 @@ export default class Papedian extends Plugin {
 		});
 		this.addCommand({
 			id: 'make-new-directory',
-			name: 'Make new directory',
+			name: '【論文の追加】原本から論文ノートを作る',
 			callback: () => new InboxPicker(this.app, importer, note => {
 				if (enabled()) showMetadata(note);
 			}).open(),
 		});
 		this.addCommand({
 			id: 'fetch-paper-metadata',
-			name: '論文の書誌情報を取得',
+			name: '【書誌情報の登録】DOI から書誌情報と参考文献を取得する',
 			checkCallback: checking => {
 				const note = this.app.workspace.getActiveFile();
 				if (!isMetaNote(note)) return false;

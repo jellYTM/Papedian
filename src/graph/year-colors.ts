@@ -67,10 +67,10 @@ export function mergeYearGroups(existing: YearGroup[], previous: YearGroup[], ne
 	return { groups: [...generated, ...manual], generated };
 }
 
-interface GraphView {
+export interface GraphView {
 	dataEngine?: {
-		getOptions(): { colorGroups?: YearGroup[] };
-		setOptions(options: { colorGroups: YearGroup[] }): void;
+		getOptions(): Record<string, unknown> & { colorGroups?: YearGroup[] };
+		setOptions(options: Record<string, unknown>): void;
 	};
 	onOptionsChange?: () => void;
 }
@@ -80,7 +80,7 @@ export async function applyYearPalette(app: App, previous: YearGroup[], range?: 
 	return { ...palette, generated: await applyGroups(app, previous, palette.groups) };
 }
 
-export async function applyGroups(app: App, previous: YearGroup[], next: YearGroup[]) {
+export async function graphOptions(app: App) {
 	const workspace = app.workspace;
 	const currentView = workspace.getActiveViewOfType(View);
 	let leaf = currentView?.getViewType() === 'graph' ? currentView.leaf : workspace.getLeavesOfType('graph')[0];
@@ -100,12 +100,22 @@ export async function applyGroups(app: App, previous: YearGroup[], next: YearGro
 	if (typeof engine?.getOptions !== 'function' || typeof engine.setOptions !== 'function' || typeof view.onOptionsChange !== 'function') {
 		throw new Error('このバージョンの標準グラフの色設定を取得できません。');
 	}
-	const current = engine.getOptions().colorGroups;
+	return { current: engine.getOptions(), apply(options: Record<string, unknown>) {
+		engine.setOptions(options);
+		view.onOptionsChange?.();
+	} };
+}
+
+export async function applyGroups(app: App, previous: YearGroup[], next: YearGroup[]) {
+	return setGroups(await graphOptions(app), previous, next);
+}
+
+export function setGroups(graph: Awaited<ReturnType<typeof graphOptions>>, previous: YearGroup[], next: YearGroup[]) {
+	const current = graph.current.colorGroups;
 	if (!Array.isArray(current) || !current.every(group => typeof group?.query === 'string' && typeof group.color?.rgb === 'number')) {
 		throw new Error('標準グラフのグループ設定を読み取れません。');
 	}
 	const { groups, generated } = mergeYearGroups(current, previous, next);
-	engine.setOptions({ colorGroups: groups });
-	view.onOptionsChange();
+	graph.apply({ colorGroups: groups });
 	return generated;
 }

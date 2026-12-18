@@ -6,11 +6,9 @@ import { storageStem } from '../paper-files';
 import { Citation, citationKey } from './citation';
 import { refKey } from './ref-paths';
 
-export async function ensureRefDirectory(app: App) {
-	if (!app.vault.getAbstractFileByPath(REF_DIRECTORY)) {
-		if (requireApiVersion('1.5.7')) await app.vault.createFolder(REF_DIRECTORY);
-	}
-}
+import { createReference } from './create';
+export { ensureRefDirectory } from './create';
+
 export function stopNotice(reason: string) {
 	return '引用先 DOI の照会を中止しました。' + reason + ' 照会できなかった引用は引用文字列で保存しました。';
 }
@@ -91,19 +89,14 @@ export class ReferenceLibrary {
 			}
 			return existing;
 		}
-		const vault = this.app.vault;
 		if (!requireApiVersion('1.5.7')) throw new Error('Obsidian の更新が必要です。');
-		await ensureRefDirectory(this.app);
 		const fallback = { title: ref.title || ref.text, author: ref.author ? [ref.author] : [], year: ref.year || '' };
 		const title = work?.title || fallback.title;
 		const base = REF_DIRECTORY + '/(ref)' + storageStem(title || key);
-		let path = base + '.md';
-		let n = 2;
-		while (vault.getAbstractFileByPath(path)) path = base + ' (' + n++ + ').md';
 		const yaml = stringifyYaml({ papedian_key: key, Doi: ref.doi || '', citation: ref.text, title,
 			author: work?.author ?? fallback.author, year: work?.year ?? fallback.year, journal: work?.journal || '',
 			...(work ? { papedian_crossref: work.Doi } : { papedian_provisional: fallback }) });
-		const file = await vault.create(path, '---\n' + yaml.trimEnd() + '\n---\n\n# Notes\n');
+		const file = await createReference(this.app, base, key, '---\n' + yaml.trimEnd() + '\n---\n\n# Notes\n');
 		this.files.set(key, file);
 		return file;
 	}

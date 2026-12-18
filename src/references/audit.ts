@@ -1,3 +1,4 @@
+import { processCitations } from './cleanup';
 import { App, requireApiVersion, TFile } from 'obsidian';
 import { normalizeDoi } from '../metadata/doi';
 import { isMetaNote, readNoteProperties, REF_DIRECTORY, storedDoi } from '../metadata/note';
@@ -97,7 +98,7 @@ export async function repairCitationLinks(app: App, approved: Finding[], active 
 		for (const [file, rows] of valid) {
 			if (!active()) break;
 			if (app.vault.getAbstractFileByPath(file.path) !== file) continue;
-			if (requireApiVersion('1.5.7')) await app.vault.process(file, content => mapReferenceSection(content, line => {
+			await processCitations(app, file, content => mapReferenceSection(content, line => {
 				const row = rows.get(line);
 				if (!row?.replacement || !row.unchanged?.() || !active()) return line;
 				count++;

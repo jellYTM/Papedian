@@ -1,11 +1,10 @@
 {
 	"id": "papedian",
-	"name": "Papedian - Paper Obsidian Vault",
+	"name": "Papedian",
 	"version": "1.0.0",
-	"minAppVersion": "1.0.0",
-	"description": "Demonstrates some of the capabilities of the Obsidian API.",
-	"author": "Obsidian",
-	"authorUrl": "https://obsidian.md",
-	"fundingUrl": "https://obsidian.md/pricing",
+	"minAppVersion": "1.5.7",
+	"description": "Organize research papers, retrieve metadata and references by DOI, and explore citation networks in Graph view.",
+	"author": "jellYTM",
+	"authorUrl": "https://github.com/jellYTM",
 	"isDesktopOnly": false
 }

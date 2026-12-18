@@ -3,3 +3,19 @@
 .papedian-paper-result { display: block; text-align: start; }
 .papedian-pagination { display: flex; align-items: center; gap: .65rem; margin: .5rem 0; }
 .papedian-pagination[hidden] { display: none; }
+.papedian-related-file {
+	display: block;
+	width: 100%;
+	height: auto;
+	padding: var(--size-4-2);
+	text-align: start;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	background: transparent;
+	box-shadow: none;
+}
+.papedian-related-file[aria-current="page"] {
+	background: var(--background-modifier-active-hover);
+	color: var(--text-accent);
+	font-weight: var(--font-semibold);
+}

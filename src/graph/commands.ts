@@ -2,38 +2,41 @@ import type { Modal } from 'obsidian';
 import type Papedian from '../main';
 import { AuthorColorModal } from './author-colors';
 import { StatusColorModal } from './status-colors';
-import { applyGroups, YearGroup } from './year-colors';
+import { graphOptions, setGroups, YearGroup, YearRange } from './year-colors';
+import { beforeGraphChange, registerGraphLibrary } from './history';
 import { YearColorModal } from './year-modal';
 
 // Each colouring replaces the groups Papedian generated last time and keeps
 // the groups the user added in the graph view.
 export function registerGraphCommands(plugin: Papedian, show: (modal: Modal) => void) {
 	const { app } = plugin;
+	registerGraphLibrary(plugin, show);
 	let applying = false;
-	const apply = async (groups: YearGroup[]) => {
+	const apply = async (groups: YearGroup[], range?: YearRange) => {
 		if (applying) throw new Error('色分けを適用中です。');
 		applying = true;
 		try {
-			plugin.settings.yearGroups = await applyGroups(app, plugin.settings.yearGroups ?? [], groups);
+			const graph = await graphOptions(app);
+			const base = beforeGraphChange(plugin, graph.current);
+			plugin.settings.yearGroups = setGroups({ current: base, apply: options => graph.apply({ ...base, ...options }) },
+				plugin.settings.yearGroups ?? [], groups);
+			if (range) plugin.settings.yearRange = range;
 			await plugin.saveSettings();
 		} finally { applying = false; }
 	};
 	plugin.addCommand({
 		id: 'color-graph-by-author',
-		name: '標準グラフを著者で色分け',
+		name: '【グラフの色分け】著者ごとに色を指定する',
 		callback: () => show(new AuthorColorModal(app, apply)),
 	});
 	plugin.addCommand({
 		id: 'color-graph-by-year',
-		name: '標準グラフを出版年で色分け',
-		callback: () => show(new YearColorModal(app, plugin.settings.yearRange, async (groups, range) => {
-			plugin.settings.yearRange = range;
-			await apply(groups);
-		})),
+		name: '【グラフの色分け】出版年をグラデーションで示す',
+		callback: () => show(new YearColorModal(app, plugin.settings.yearRange, (groups, range) => apply(groups, range))),
 	});
 	plugin.addCommand({
 		id: 'color-graph-by-status',
-		name: '標準グラフを所蔵・既読で色分け',
+		name: '【グラフの色分け】所蔵状況と既読・未読を区別する',
 		callback: () => show(new StatusColorModal(app, apply)),
 	});
 }

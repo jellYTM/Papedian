@@ -1,0 +1,139 @@
+import { Modal, Notice, Setting, View } from 'obsidian';
+import type Papedian from '../main';
+import { graphOptions, GraphView, YearGroup, YearRange } from './year-colors';
+import { sharedOptions } from './options';
+import { HighlightPicker, withoutHighlight } from './highlight';
+import { registerSharedGraph } from './shared';
+
+export interface GraphSnapshot {
+	name?: string;
+	time: number;
+	options: Record<string, unknown>;
+	generated: YearGroup[];
+	range?: YearRange;
+}
+
+export function remember(history: GraphSnapshot[], entry: GraphSnapshot) {
+	const last = history[0];
+	if (last && JSON.stringify(last.options) === JSON.stringify(entry.options) &&
+		JSON.stringify(last.generated) === JSON.stringify(entry.generated)) return false;
+	history.unshift(entry);
+	history.splice(30);
+	return true;
+}
+
+function snapshot(plugin: Papedian, current: Record<string, unknown>): GraphSnapshot {
+	const settings = plugin.settings;
+	const options = sharedOptions(withoutHighlight(current, settings.graphHighlight));
+	return { time: Date.now(), options, generated: (settings.yearGroups ?? []).map(group => ({ query: group.query, color: { ...group.color } })), range: settings.yearRange };
+}
+
+function capture(plugin: Papedian, current: Record<string, unknown>) {
+	const entry = snapshot(plugin, current);
+	return remember(plugin.settings.graphHistory ??= [], entry);
+}
+
+export function beforeGraphChange(plugin: Papedian, current: Record<string, unknown>) {
+	capture(plugin, current);
+	const base = withoutHighlight(current, plugin.settings.graphHighlight);
+	delete plugin.settings.graphHighlight;
+	return base;
+}
+
+class GraphLibrary extends Modal {
+	private closed = false;
+	constructor(private plugin: Papedian) { super(plugin.app); }
+
+	async onOpen() {
+		this.titleEl.setText('標準グラフの設定と履歴');
+		try {
+			const graph = await graphOptions(this.app);
+			const entry = snapshot(this.plugin, graph.current);
+			if (this.closed) return;
+			let name = '';
+			new Setting(this.contentEl).setName('現在の設定を保存')
+				.addText(t => t.setPlaceholder('設定名').onChange(value => { name = value.trim(); }))
+				.addButton(b => b.setButtonText('保存').setCta().onClick(async () => {
+					if (!name) { new Notice('設定名を入力してください。'); return; }
+					const presets = this.plugin.settings.graphPresets ??= [];
+					if (presets.some(item => item.name === name)) { new Notice('別の名前を入力してください。'); return; }
+					const preset = { ...entry, name };
+					presets.unshift(preset);
+					try { await this.plugin.saveSettings(); this.close(); new Notice('設定を保存しました。'); }
+					catch (error) { presets.splice(presets.indexOf(preset), 1); new Notice(String(error)); }
+				}));
+			this.list('保存した設定', this.plugin.settings.graphPresets ?? [], true);
+			this.list('自動保存履歴', this.plugin.settings.graphHistory ?? [], false);
+		} catch (error) { this.contentEl.setText(String(error)); }
+	}
+
+	private list(title: string, entries: GraphSnapshot[], named: boolean) {
+		if (!entries.length) return;
+		this.contentEl.createEl('h4', { text: title });
+		for (const entry of entries) {
+			const options = entry.options;
+			const count = Array.isArray(options.colorGroups) ? options.colorGroups.length : 0;
+			const date = new Date(entry.time).toLocaleString();
+			const search = typeof options.search === 'string' && options.search || '全体';
+			const row = new Setting(this.contentEl).setName(entry.name ?? date)
+				.setDesc((named ? date + ' · ' : '') + search + ' · 色グループ ' + count + ' 件')
+				.addButton(b => b.setButtonText('呼び出す').onClick(async () => {
+					try {
+						const graph = await graphOptions(this.app);
+						const restored = sharedOptions(entry.options);
+						beforeGraphChange(this.plugin, graph.current);
+						graph.apply(restored);
+						this.plugin.settings.yearGroups = entry.generated;
+						this.plugin.settings.yearRange = entry.range;
+						await this.plugin.saveSettings();
+						this.close();
+					} catch (error) { new Notice(String(error)); }
+				}));
+			if (named) row.addButton(b => b.setButtonText('削除').onClick(async () => {
+				const index = entries.indexOf(entry);
+				if (index < 0) return;
+				entries.splice(index, 1);
+				try { await this.plugin.saveSettings(); row.settingEl.remove(); }
+				catch (error) { entries.splice(index, 0, entry); new Notice(String(error)); }
+			}));
+		}
+	}
+	onClose() { this.closed = true; this.contentEl.empty(); }
+}
+
+export function registerGraphLibrary(plugin: Papedian, show: (modal: Modal) => void) {
+	registerSharedGraph(plugin, current => beforeGraphChange(plugin, current), current => snapshot(plugin, current).options);
+	plugin.addCommand({ id: 'graph-settings-history', name: '【グラフ設定の管理】名前を付けて保存・履歴から復元する',
+		callback: () => show(new GraphLibrary(plugin)) });
+	plugin.addCommand({ id: 'highlight-graph-file', name: '【グラフの検索】ファイルを選んでハイライトする',
+		callback: () => show(new HighlightPicker(plugin.app, plugin)) });
+	plugin.addCommand({ id: 'clear-graph-highlight', name: '【グラフの検索】ハイライトを解除する',
+		callback: async () => {
+			try {
+				if (!plugin.settings.graphHighlight) { new Notice('ハイライトはありません。'); return; }
+				const graph = await graphOptions(plugin.app);
+				graph.apply(withoutHighlight(graph.current, plugin.settings.graphHighlight));
+				delete plugin.settings.graphHighlight;
+				await plugin.saveSettings();
+			} catch (error) { new Notice(String(error)); }
+		} });
+
+	// Observe the active native view without opening a graph or writing graph.json.
+	let previous = '';
+
+	plugin.registerInterval(window.setInterval(() => {
+		const view = plugin.app.workspace.getActiveViewOfType(View);
+		if (view?.getViewType() !== 'graph') return;
+		const engine = (view as GraphView).dataEngine;
+		if (typeof engine?.getOptions !== 'function') return;
+		try {
+			const current = engine.getOptions();
+			const entry = snapshot(plugin, current);
+			const signature = JSON.stringify([entry.options, entry.generated]);
+			if (signature !== previous) { previous = signature; return; }
+			if (remember(plugin.settings.graphHistory ??= [], entry)) {
+				void plugin.saveSettings().catch(error => new Notice(String(error)));
+			}
+		} catch { /* A newly opened graph may still be initializing. */ }
+	}, 1000));
+}

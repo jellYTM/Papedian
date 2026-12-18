@@ -10,7 +10,7 @@ class TFile {
 	constructor(path, content) { Object.assign(this, { path, content, extension: 'md' }); }
 }
 const api = {
-	TFile, Modal: class { constructor(app) { this.app = app; } }, FuzzySuggestModal: class {},
+	TFile, normalizePath: path => path.normalize('NFC'), Modal: class { constructor(app) { this.app = app; } }, FuzzySuggestModal: class {},
 	requireApiVersion: () => true, stringifyYaml: JSON.stringify, parseYaml: JSON.parse,
 	getFrontMatterInfo: s => ({ frontmatter: s.split('---')[1].trim() }),
 };
@@ -654,4 +654,300 @@ test('audit previews portable DOI links, preserves manual prose and fences, and 
 			.replace('<!-- papedian-ref', '<!-- papedian-path ' + encodeURIComponent('99_refs/(ref)Book') + ' --> <!-- papedian-ref'));
 	assert.equal(source.content, expected);
 	assert.equal((await inspectCitationLinks(app)).filter(row => row.replacement).length, 0);
+});
+
+test('shared graph presets transfer filters and colors while omitting device view state', () => {
+	const { sharedOptions } = load(new URL('../src/graph/shared.ts', import.meta.url));
+	const options = { search: 'path:"01_meta/"', colorGroups: [{ query: '[year:2005]', color: { a: 1, rgb: 123 } }], showArrow: true, linkDistance: 90 };
+	assert.deepEqual(sharedOptions({ ...options, scale: 1.3, close: true }), options);
+	assert.throws(() => sharedOptions({ ...options, showArrow: 'false' }));
+});
+
+test('promoted refs go to local trash only after the last backlink is resolved', async () => {
+	const { resolveReferences } = load(new URL('../src/references/unresolved.ts', import.meta.url));
+	const { cleanPromotedRefs, retiredRefs, trashRetiredRefs } = load(new URL('../src/references/cleanup.ts', import.meta.url));
+	const { app, note, files } = citationVault();
+	const doi = '10.1234/promoted';
+	const path = '99_refs/(ref)Old';
+	const props = { papedian_key: doi, Doi: doi, citation: 'Old', title: 'Old' };
+	const ref = note(path + '.md', props, '# Notes\n');
+	const meta = note('01_meta/(meta)New.md', { Doi: doi });
+	const row = '- ［1］ [[' + path + '|Old]] · Old <!-- papedian-path ' + encodeURIComponent(path) +
+		' --> <!-- papedian-ref ' + encodeURIComponent(doi) + ' unresolved -->';
+	const first = note('01_meta/A.md', {}, '# References\n' + row);
+	const second = note('01_meta/B.md', {}, '# References\n' + row);
+	app.metadataCache.resolvedLinks = { [first.path]: { [ref.path]: 1 }, [second.path]: { [ref.path]: 1 } };
+	app.metadataCache.unresolvedLinks = {};
+	app.vault.trash = (file, system) => {
+		assert.equal(system, false);
+		assert.equal(file, ref);
+		files.delete(file.path);
+	};
+	const active = () => true;
+	await resolveReferences(app);
+	for (const file of [first, second]) assert.ok(file.content.includes('[[01_meta/(meta)New]]'));
+	assert.ok(files.has(ref.path));
+	app.metadataCache.resolvedLinks = { 'Other.md': { [ref.path]: 1 } };
+	assert.equal((await retiredRefs(app)).length, 0);
+	app.metadataCache.resolvedLinks = {};
+	assert.equal(await cleanPromotedRefs(app, active), 1);
+	assert.ok(!files.has(ref.path));
+	assert.ok(files.has(meta.path));
+	assert.equal(await cleanPromotedRefs(app, active), 0);
+
+	files.set(ref.path, ref);
+	const preview = await retiredRefs(app);
+	assert.equal(preview.length, 1);
+	ref.content += 'Private note';
+	assert.equal(await trashRetiredRefs(app, preview, active), 0);
+	assert.equal((await retiredRefs(app)).length, 0);
+	ref.content = ref.content.replace('Private note', '');
+	note('01_meta/Duplicate.md', { Doi: doi });
+	assert.equal((await retiredRefs(app)).length, 0);
+	assert.ok(files.has(ref.path));
+});
+
+test('review similar titles offline, confirm selected sources only and retain the decision on reimport', async () => {
+	const { findMatches, applyMatch } = load(new URL('../src/references/match.ts', import.meta.url));
+	const { saveReferences } = load(new URL('../src/references/save.ts', import.meta.url));
+	const { addReferenceLines } = load(new URL('../src/references/section.ts', import.meta.url));
+	const { cleanPromotedRefs } = load(new URL('../src/references/cleanup.ts', import.meta.url));
+	const { app, note, files } = citationVault();
+	const text = 'Sato K, Tanaka M. Learning on sparse graphs. 2018.';
+	const path = '99_refs/(ref)Old';
+	const ref = note(path + '.md', { citation: text, title: text, papedian_key: 'text:' + text.toLowerCase() }, '# Notes\n');
+	const entry = { ref: { number: '3', text }, link: '[[' + path + '|Old title]]', unresolved: true };
+	const section = addReferenceLines('# References\n', [entry]);
+	const a = note('01_meta/A.md', {}, section);
+	const b = note('01_meta/B.md', {}, section);
+	const title = 'Learning on Sparse Graphs';
+	const best = note('01_meta/One.md', { title, author: ['Keiko Sato', 'Mika Tanaka'], year: 2018, Doi: '10.1234/one' });
+	note('01_meta/Two.md', { title, author: ['Ken Sato'], year: 2020 });
+	note('01_meta/Unrelated.md', { title: 'Statistical inference', author: ['Keiko Sato'], year: 2018 });
+	const [group] = await findMatches(app);
+	assert.equal(group.rows.length, 2);
+	assert.equal(group.options.length, 2);
+	assert.equal(group.options[0].candidate.file, best);
+	assert.ok(group.options[1].reasons.includes('出版年が異なる'));
+	const before = b.content;
+	assert.equal(await applyMatch(app, group, group.options[0].candidate, [group.rows[0]]), 1);
+	assert.equal(b.content, before);
+	assert.ok(a.content.includes('[[01_meta/One|Old title]] · ' + text));
+	assert.ok(a.content.includes('10.1234%2Fone linked -->'));
+	assert.ok(a.content.includes('https://doi.org/10.1234/one'));
+	assert.equal(await saveReferences(app, a, undefined, [entry.ref]), false);
+	app.metadataCache.resolvedLinks = { [b.path]: { [ref.path]: 1 } };
+	app.metadataCache.unresolvedLinks = {};
+	assert.equal(await cleanPromotedRefs(app, () => true), 0);
+	const [remaining] = await findMatches(app);
+	assert.equal(remaining.rows.length, 1);
+	best.content = best.content.replace('10.1234/one', '10.1234/different');
+	await assert.rejects(applyMatch(app, remaining, remaining.options[0].candidate, remaining.rows), /再検索/);
+	assert.equal(b.content, before);
+	app.metadataCache.resolvedLinks = {};
+	app.vault.trash = file => files.delete(file.path);
+	await applyMatch(app, remaining, remaining.options[1].candidate, remaining.rows);
+	assert.equal(await cleanPromotedRefs(app, () => true), 1);
+	assert.ok(!files.has(ref.path));
+});
+
+test('similar title can point to a DOI ref and later promote to a meta without losing the original citation', async () => {
+	const { findMatches, applyMatch } = load(new URL('../src/references/match.ts', import.meta.url));
+	const { resolveReferences } = load(new URL('../src/references/unresolved.ts', import.meta.url));
+	const { app, note } = citationVault();
+	const path = '99_refs/(ref)Old';
+	const title = '脳の情報処理と神経回路の発達';
+	const key = 'text:' + title;
+	note(path + '.md', { title, citation: title, papedian_key: key });
+	const dest = note('99_refs/(ref)New.md', { title: '脳の情報処理と神経回路の発展', Doi: '10.1234/new', papedian_key: '10.1234/new' });
+	const row = '- ［1］ [[' + path + ']] · ' + title + ' <!-- papedian-path ' + encodeURIComponent(path) + ' --> <!-- papedian-ref ' + encodeURIComponent(key) + ' unresolved -->';
+	const source = note('01_meta/Source.md', {}, '# References\n' + row);
+	const [group] = await findMatches(app);
+	assert.equal(group.options[0].candidate.file, dest);
+	await applyMatch(app, group, group.options[0].candidate, group.rows);
+	assert.ok(source.content.includes('[[99_refs/(ref)New]]'));
+	assert.ok(source.content.includes('10.1234%2Fnew unresolved -->'));
+	note('01_meta/Acquired.md', { Doi: '10.1234/new' });
+	await resolveReferences(app);
+	assert.ok(source.content.includes('[[01_meta/Acquired]] · ' + title));
+});
+
+test('file creation races reuse matching references and suffix other papers without overwriting', async () => {
+	const { saveReferences } = load(new URL('../src/references/save.ts', import.meta.url));
+	for (const mode of ['same', 'other', 'holding', 'permission']) {
+		const { app, note, files } = citationVault();
+		const source = note('01_meta/Source.md', {});
+		const doi = '10.1234/this';
+		const base = mode === 'holding' ? '99_refs/(meta)Paper' : '99_refs/(ref)Paper';
+		let calls = 0;
+		app.vault.createFolder = () => { throw new Error('Folder already exists'); };
+		app.vault.adapter = { stat: () => ({ type: 'folder' }) };
+		app.vault.create = (path, content) => {
+			calls++;
+			if (mode === 'permission') throw new Error('Permission denied');
+			if (calls === 1) {
+				const existing = mode === 'same' ? doi : '10.1234/other';
+				note(path, { Doi: existing, papedian_key: existing }, 'Keep my notes');
+				throw new Error('File already exists.');
+			}
+			assert.ok(!files.has(path));
+			const file = new TFile(path, content);
+			files.set(path, file);
+			return file;
+		};
+		const save = () => saveReferences(app, source, undefined, [{ number: '1', text: 'Paper', doi }],
+			mode === 'holding' ? new Map([[doi, 'create']]) : undefined);
+		if (mode === 'permission') {
+			await assert.rejects(save(), /Permission denied/);
+			assert.equal(calls, 1);
+			continue;
+		}
+		await save();
+		assert.ok(files.get(base + '.md').content.endsWith('Keep my notes'));
+		assert.equal(calls, mode === 'same' ? 1 : 2);
+		assert.ok(source.content.includes('[[' + base + (mode === 'same' ? '' : ' (2)')));
+		const saved = source.content;
+		await save();
+		assert.equal(source.content, saved);
+	}
+});
+
+test('graph highlight targets an escaped full path, keeps other nodes and restores user edits', () => {
+	const { highlightFile, withoutHighlight } = load(new URL('../src/graph/highlight.ts', import.meta.url));
+	const original = { search: 'path:"01_meta/"', showOrphans: false, showAttachments: false,
+		colorGroups: [{ query: 'tag:#user', color: { a: 1, rgb: 100 } }] };
+	const file = { path: '02_assets/A (B)/A+B[1].pdf', extension: 'pdf' };
+	const { highlight, options } = highlightFile(original, file);
+	const current = { ...original, ...options };
+	const pattern = new RegExp(current.colorGroups[0].query.slice(6, -1));
+	assert.ok(pattern.test(file.path));
+	assert.ok(!pattern.test('other/' + file.path));
+	assert.ok(current.search.includes(' OR '));
+	assert.equal(current.showAttachments, true);
+	assert.equal(current.showOrphans, true);
+	assert.deepEqual(withoutHighlight(current, highlight), original);
+	assert.equal(withoutHighlight({ ...current, search: 'tag:#edited' }, highlight).search, 'tag:#edited');
+});
+
+test('native graph history captures stable changes, excludes temporary highlighting and keeps 30 entries', t => {
+	const { registerGraphLibrary, beforeGraphChange } = load(new URL('../src/graph/history.ts', import.meta.url));
+	const { highlightFile } = load(new URL('../src/graph/highlight.ts', import.meta.url));
+	let tick;
+	t.mock.method(globalThis.window, 'setInterval', callback => { tick = callback; return 1; });
+	const options = { search: 'first', colorGroups: [], scale: 2 };
+	const view = { getViewType: () => 'graph', dataEngine: { getOptions: () => options } };
+	const plugin = { settings: {}, app: { workspace: { getActiveViewOfType: () => view } },
+		addCommand() {}, registerInterval() {}, async saveSettings() {} };
+	registerGraphLibrary(plugin, () => {});
+	tick();
+	tick();
+	const history = plugin.settings.graphHistory;
+	assert.equal(history.length, 1);
+	const next = highlightFile(options, { path: 'A.md', extension: 'md' });
+	plugin.settings.graphHighlight = next.highlight;
+	Object.assign(options, next.options);
+	tick();
+	tick();
+	assert.equal(history.length, 1);
+	const base = beforeGraphChange(plugin, options);
+	assert.equal(base.search, 'first');
+	assert.equal(base.colorGroups.length, 0);
+	Object.assign(options, base);
+	for (let i = 1; i <= 35; i++) {
+		options.search = 'filter ' + i;
+		tick();
+		tick();
+	}
+	assert.equal(history.length, 30);
+	assert.equal(history[0].options.search, 'filter 35');
+	assert.equal(history.at(-1).options.search, 'filter 6');
+	assert.equal(history[0].options.scale, undefined);
+});
+
+test('named graph settings survive reload and restore the previous filter, colors and generated groups', async t => {
+	const { registerGraphLibrary } = load(new URL('../src/graph/history.ts', import.meta.url));
+	t.mock.method(globalThis.window, 'setInterval', () => 1);
+	const group = { query: '[year:2001]', color: { rgb: 123, a: 1 } };
+	const options = { search: 'path:"01_meta/"', colorGroups: [group], showArrow: true, scale: 1 };
+	const original = structuredClone(options);
+	const view = { dataEngine: { getOptions: () => options, setOptions: changes => Object.assign(options, changes) }, onOptionsChange() {} };
+	const buttons = new Map();
+	const commands = new Map();
+	let modal;
+	let saved;
+	const plugin = {
+		app: { workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [{ view }], revealLeaf() {} } },
+		settings: { yearGroups: [group] }, addCommand(c) { commands.set(c.id, c.callback); }, registerInterval() {},
+		async saveSettings() { saved = structuredClone(this.settings); },
+	};
+	registerGraphLibrary(plugin, value => { modal = value; });
+	const open = async () => {
+		commands.get('graph-settings-history')();
+		modal.titleEl = { setText() {} };
+		modal.contentEl = { createEl() {}, setText(text) { assert.fail(text); } };
+		modal.close = () => {};
+		await modal.onOpen();
+	};
+	api.Notice = class {};
+	api.Setting = class {
+		setName() { return this; }
+		setDesc() { return this; }
+		addText(fn) { fn({ setPlaceholder() { return this; }, onChange(cb) { cb('My graph'); } }); return this; }
+		addButton(fn) {
+			let label;
+			fn({ setButtonText(text) { label = text; return this; }, setCta() { return this; },
+				onClick(cb) { buttons.set(label, cb); } });
+			return this;
+		}
+	};
+	try {
+		await open();
+		await buttons.get('保存')();
+		assert.equal(saved.graphPresets[0].name, 'My graph');
+		plugin.settings = { ...saved, yearGroups: [] };
+		Object.assign(options, { search: 'changed', colorGroups: [], showArrow: false, scale: 5 });
+		await open();
+		await buttons.get('呼び出す')();
+		assert.deepEqual(options, { ...original, scale: 5 });
+		assert.deepEqual(saved.yearGroups, [group]);
+		assert.equal(saved.graphHistory[0].options.search, 'changed');
+	} finally { delete api.Setting; delete api.Notice; }
+});
+
+test('left sidebar follows the active file, direct meta links and sibling assets without guessing ambiguous notes', () => {
+	api.ItemView = class {};
+	api.TFolder = class { constructor(children) { this.children = children; } };
+	const { paperOwners, relatedFiles } = load(new URL('../src/paper-sidebar.ts', import.meta.url));
+	const { app, files, note } = citationVault();
+	function add(path) {
+		const file = note(path, {});
+		file.name = path.split('/').at(-1);
+		file.basename = file.name.replace(/\.[^.]+$/, '');
+		file.extension = path.split('.').at(-1);
+		return file;
+	}
+	const owner = add('01_meta/(meta)Different name.md');
+	const other = add('01_meta/(meta)Other.md');
+	const pdf = add('02_assets/A/A.pdf');
+	const translation = add('02_assets/A/(translate)A.md');
+	const figure = add('02_assets/A/figures/chart.png');
+	const unrelated = add('02_assets/B/A.pdf');
+	const ref = add('99_refs/(ref)Book.md');
+	files.set('02_assets/A', new api.TFolder([pdf, translation, new api.TFolder([figure])]));
+	app.metadataCache.resolvedLinks = {
+		[owner.path]: { [pdf.path]: 1, [translation.path]: 1, [other.path]: 1, [ref.path]: 1, '01_meta/Missing.md': 1 },
+	};
+	for (const active of [owner, pdf, translation, figure]) {
+		assert.deepEqual(paperOwners(app, active), [owner]);
+		const result = relatedFiles(app, owner, active);
+		assert.deepEqual(result.papers, [other]);
+		assert.deepEqual(new Set(result.assets), new Set([pdf, translation, figure]));
+	}
+	assert.deepEqual(paperOwners(app, unrelated), []);
+	assert.deepEqual(paperOwners(app, ref), []);
+	app.metadataCache.resolvedLinks[other.path] = { [pdf.path]: 1 };
+	assert.deepEqual(paperOwners(app, pdf), [owner, other]);
+	assert.deepEqual(paperOwners(app, translation), [owner]);
+	const fallback = add('01_meta/(meta)B.md');
+	assert.deepEqual(paperOwners(app, unrelated), [fallback]);
 });

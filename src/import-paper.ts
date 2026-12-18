@@ -6,11 +6,12 @@ export interface ExistingMeta {
 	file: TFile;
 	attach(paper: string, translation: string, originalName?: string): Promise<() => Promise<void>>;
 }
-const META = '01_meta';
-const ASSETS = '02_assets';
-const TEMPLATE = `${ASSETS}/00_template_directory`;
-const META_TEMPLATE = '99_templates/meta_template.md';
-const TRANSLATION = '(translate).md';
+export const META = '01_meta';
+export const ASSETS = '02_assets';
+export const TEMPLATE = `${ASSETS}/00_template_directory`;
+export const TEMPLATES = '99_templates';
+export const META_TEMPLATE = TEMPLATES + '/meta_template.md';
+export const TRANSLATION = '(translate).md';
 
 interface CreatedItem {
 	item: TAbstractFile;
@@ -39,8 +40,6 @@ async function requireUnused(vault: Vault, path: string) {
 async function copyItem(vault: Vault, source: TAbstractFile, path: string, created: CreatedItem[]) {
 	await requireUnused(vault, path);
 	if (source instanceof TFolder) {
-		// Before 1.4 createFolder resolved to void, so look up the newly created folder.
-		// eslint-disable-next-line obsidianmd/no-unsupported-api -- Only the returned TFolder requires 1.4.
 		await vault.createFolder(path);
 		const folder = vault.getAbstractFileByPath(path);
 		if (!(folder instanceof TFolder)) throw new Error(`作成したフォルダを確認できません：${path}`);
