@@ -1,5 +1,5 @@
 import { App, requireApiVersion, TFile } from 'obsidian';
-import { readNoteProperties, REF_DIRECTORY, storedDoi } from '../metadata/note';
+import { isMetaNote, readNoteProperties, REF_DIRECTORY, storedDoi } from '../metadata/note';
 import { citationKey } from './citation';
 import { mapReferenceSection, mapRefRows, referenceWrites, refKey } from './ref-paths';
 import { fileVersion, metaKeys, metaTargets } from './targets';
@@ -8,8 +8,8 @@ const generatedFields = new Set(['papedian_key', 'Doi', 'citation', 'title', 'au
 	'papedian_crossref', 'papedian_provisional']);
 
 function emptyReference(content: string) {
-	const header = /^---\r?\n([\s\S]*?)\r?\n---\s*# Notes\s*$/.exec(content);
-	if (!header || /(?:^|\s)#/m.test(header[1]!)) return;
+	const header = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(content);
+	if (!header || content.slice(header[0].length).trim() !== '# Notes' || /(?:^|\s)#/m.test(header[1]!)) return;
 	const props = readNoteProperties(content);
 	if (Object.keys(props).some(field => !generatedFields.has(field))) return;
 	if (typeof props.papedian_key !== 'string' || typeof props.citation !== 'string') return;
@@ -32,7 +32,7 @@ interface Confirmation {
 export interface RetiredRef {
 	confirmed?: Confirmation;
 	file: TFile;
-	target: TFile;
+	target?: TFile;
 	key: string;
 	unchanged: () => boolean;
 }
@@ -48,23 +48,42 @@ function incomingLinks(app: App) {
 	return paths;
 }
 
+// A citation may still be present on disk while the graph index is incomplete.
+async function protectedRefs(app: App) {
+	const paths = incomingLinks(app);
+	const keys = new Set<string>();
+	for (const source of app.vault.getMarkdownFiles().filter(isMetaNote)) {
+		const content = await app.vault.read(source);
+		for (const match of content.matchAll(/<!-- papedian-ref (\S+) (?:unresolved|pending) -->/g)) {
+			try { keys.add(refKey(decodeURIComponent(match[1]!))); } catch { continue; }
+		}
+		for (const match of content.matchAll(/\[\[((?:99_refs\/)?\(ref\)[^|#\]\r\n]+)/g)) {
+			paths.add(match[1]!.replace(/\.md$/i, '') + '.md');
+		}
+	}
+	return (file: TFile, key: string) => paths.has(file.path) || paths.has(file.name) || keys.has(key);
+}
+
 export async function retiredRefs(app: App, pending?: Map<string, { key: string; confirmed?: Confirmation }>, active = () => true) {
 	if (!requireApiVersion('1.5.7')) throw new Error('Obsidian の更新が必要です。');
 	const results: RetiredRef[] = [];
 	const targets = await metaTargets(app);
-	const linked = incomingLinks(app);
+	const protectedRef = await protectedRefs(app);
 	for (const file of app.vault.getMarkdownFiles()) {
 		if (!active()) break;
 		if (!file.path.startsWith(REF_DIRECTORY + '/(ref)') || (pending && !pending.has(file.path))) continue;
-		if (linked.has(file.path) || linked.has(file.name)) continue;
 		const sameRef = fileVersion(app, file);
 		const content = await app.vault.read(file);
 		let key: string | undefined;
 		try { key = emptyReference(content); } catch { continue; }
-		if (!key || (pending && pending.get(file.path)?.key !== key)) continue;
+		if (!key || protectedRef(file, key) || (pending && pending.get(file.path)?.key !== key)) continue;
 		const matches = targets.get(key);
 		const confirmed = pending?.get(file.path)?.confirmed;
 		const target = confirmed?.target ?? matches?.[0];
+		if (!target && !pending) {
+			results.push({ file, key, unchanged: sameRef });
+			continue;
+		}
 		if (!target || (confirmed ? !confirmed.unchanged() : matches?.length !== 1)) continue;
 		const sameMeta = fileVersion(app, target);
 		results.push({ file, target, key, confirmed, unchanged: () => sameRef() && sameMeta() });
@@ -78,15 +97,17 @@ export async function trashRetiredRefs(app: App, rows: RetiredRef[], active: () 
 	let count = 0;
 	try {
 		const targets = await metaTargets(app);
-		const linked = incomingLinks(app);
+		const protectedRef = await protectedRefs(app);
 		for (const { file, target, key, unchanged, confirmed } of rows) {
 			if (!active()) break;
 			const matches = targets.get(key);
 			if (!unchanged() || (confirmed && !confirmed.unchanged())) continue;
-			if (!confirmed && (matches?.length !== 1 || matches[0] !== target)) continue;
-			if (linked.has(file.path) || linked.has(file.name)) continue;
-			const props = readNoteProperties(await app.vault.read(target));
-			if (!confirmed && !metaKeys(props).includes(key)) continue;
+			if (protectedRef(file, key)) continue;
+			if (target) {
+				if (!confirmed && (matches?.length !== 1 || matches[0] !== target)) continue;
+				const props = readNoteProperties(await app.vault.read(target));
+				if (!confirmed && !metaKeys(props).includes(key)) continue;
+			} else if (matches?.length) continue;
 			if (emptyReference(await app.vault.read(file)) !== key || !unchanged() || !active()) continue;
 			// Always keep a recoverable copy, even if Obsidian is set to permanent deletion.
 			// eslint-disable-next-line obsidianmd/prefer-file-manager-trash-file

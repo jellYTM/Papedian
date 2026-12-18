@@ -22,6 +22,8 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 	if (batch && (!batch.active() || hasReferences(original))) return false;
 	const confirmed = new Set<string>();
 	mapReferenceSection(original, line => {
+		const existing = line.match(/<!-- papedian-ref (\S+) linked -->$/);
+		if (existing?.[1]) confirmed.add(existing[1]);
 		const marker = line.match(/<!-- papedian-match (\S+) --> <!-- papedian-ref (\S+) (?:linked|unresolved) -->$/);
 		if (marker?.[1] && marker[2]) {
 			confirmed.add(marker[1]);
@@ -94,7 +96,7 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 		// citations are recognised instead of being added a second time.
 		const migrated = mapRefRows(content, (line, old) => {
 			const path = physical.get(refKey(old.key));
-			const moved = !path || !old.path.startsWith('01_meta/') || vault.getAbstractFileByPath(old.path + '.md')
+			const moved = !path || path === old.path || vault.getAbstractFileByPath(old.path + '.md')
 				? line : moveRefLink(line, old, path);
 			return rekeyRefLine(moved, old);
 		});

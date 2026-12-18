@@ -55,18 +55,39 @@ export interface RefRow {
 	legacy: boolean;
 }
 
+export function markdownRefLink(path: string, label: string, prefix: string) {
+	const destination = (path + '.md').split('/').map(part => encodeURIComponent(part)
+		.replaceAll('(', '%28').replaceAll(')', '%29')).join('/');
+	const text = (label || path.split('/').pop()!).replace(/[\\[\]]/g, '\\$&');
+	return '[' + text + '](<' + prefix + destination + '>)';
+}
+
 export function moveRefLink(line: string, row: RefRow, path: string) {
 	const stamp = '<!-- papedian-path ' + encodeURIComponent(path) + ' --> ';
+	const prefix = row.link.match(/\]\(<((?:\.\.\/)+)/)?.[1];
+	const link = prefix ? markdownRefLink(path, row.label, prefix) : row.link.replace(/^\[\[[^|\]]+/, () => '[[' + path);
 	return line.replace(/<!-- papedian-path \S+ --> /, '')
-		.replace(row.link, () => row.link.replace(/^\[\[[^|\]]+/, () => '[[' + path))
-		.replace(/<!-- papedian-(?:bib|ref) /, marker => stamp + marker);
+		.replace(row.link, () => link)
+		.replace(/<!-- papedian-(?:bib|match|ref) /, marker => stamp + marker);
 }
 
 type RenamedLink = (stamp: string, visible: string, key: string) => boolean;
 
 function parseRefRow(line: string, renamed?: RenamedLink): RefRow | undefined {
 	const match = line.match(/^- ［[^\r\n]*?］ (\[\[([^|\]\r\n]+)(?:\|([^\]\r\n]*))?\]\]) · .*?<!-- papedian-ref (\S+) unresolved -->$/);
-	if (!match) return;
+	if (!match) {
+		const md = line.match(/^- ［[^\r\n]*?］ (\[((?:\\.|[^\]\\])*)\]\(<((?:\.\.\/)+)(99_refs\/[^>]+)\.md>\)) · .*?<!-- papedian-ref (\S+) unresolved -->$/);
+		if (!md?.[1] || !md[3] || !md[4] || !md[5]) return;
+		try {
+			const path = decodeURIComponent(md[4]);
+			const key = decodeURIComponent(md[5]);
+			const label = (md[2] ?? '').replace(/\\([\\[\]])/g, '$1');
+			if (!path.startsWith('99_refs/(ref)') || conflictingDoi(line, key) ||
+				!line.includes('<!-- papedian-path ' + encodeURIComponent(path) + ' -->') ||
+				markdownRefLink(path, label, md[3]) !== md[1]) return;
+			return { path, key, link: md[1], label, legacy: false };
+		} catch { return; }
+	}
 	const [, link, path, label, encoded] = match;
 	if (!path || !encoded || !link) return;
 	let key: string;

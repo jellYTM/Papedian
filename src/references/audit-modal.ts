@@ -5,18 +5,21 @@ import { inspectCitationLinks, repairCitationLinks } from './audit';
 export class CitationAuditModal extends Modal {
 	private closed = false;
 	async onOpen() {
-		this.titleEl.setText('引用リンクと DOI を確認・修復');
-		this.contentEl.setText('引用行とノートの DOI を照合しています…');
+		this.titleEl.setText('グラフの引用リンクを確認・修正');
+		this.contentEl.setText('引用行とグラフのリンクを照合しています…');
 		try {
 			const findings = await inspectCitationLinks(this.app);
 			if (this.closed) return;
 			const changes = findings.filter(row => row.replacement);
 			this.contentEl.setText('修復候補 ' + changes.length + ' 件、要確認 ' + (findings.length - changes.length) + ' 件');
-			if (!findings.length) return;
+			if (!findings.length) {
+				this.contentEl.setText('引用行に問題は見つかりませんでした。孤立して見える場合はグラフの検索条件と引用元の表示を確認してください。');
+				return;
+			}
 			const selected = new Set(changes);
 			const list = new PagedList(this.contentEl.createDiv(), 20, (el, row: typeof findings[number]) => {
-				const setting = new Setting(el).setName(row.source.path + '  ·  ' + row.doi)
-					.setDesc(row.from + ' → ' + (row.to ?? row.reason ?? '要確認'));
+				const setting = new Setting(el).setName(row.source.path + '  ·  ' + row.doi.replace(/^text:/, ''))
+					.setDesc((row.replacement && row.reason ? row.reason + ' · ' : '') + row.from + ' → ' + (row.to ?? row.reason ?? '要確認'));
 				if (row.replacement) setting.addToggle(t => t.setValue(selected.has(row)).onChange(on => {
 					if (on) selected.add(row);
 					else selected.delete(row);

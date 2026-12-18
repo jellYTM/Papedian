@@ -6,7 +6,7 @@ export class CleanupModal extends Modal {
 	private closed = false;
 
 	async onOpen() {
-		this.titleEl.setText('メタノートに移行済みの引用ノートを整理');
+		this.titleEl.setText('孤立した引用ノートを確認・整理');
 		this.contentEl.setText('引用元とメモを確認しています…');
 		try {
 			const rows = await retiredRefs(this.app, undefined, () => !this.closed);
@@ -16,9 +16,9 @@ export class CleanupModal extends Modal {
 				return;
 			}
 			this.contentEl.setText('リンク元と本文メモがない引用ノート ' + rows.length + ' 件を確認してください。');
-			const selected = new Set(rows);
+			const selected = new Set(rows.filter(row => row.target));
 			const list = new PagedList(this.contentEl.createDiv(), 20, (el, row: RetiredRef) => {
-				new Setting(el).setName(row.file.path).setDesc(row.key + ' → ' + row.target.path)
+				new Setting(el).setName(row.file.path).setDesc(row.key + ' → ' + (row.target?.path ?? '引用元・移行先なし（要確認）'))
 					.addToggle(toggle => toggle.setValue(selected.has(row)).onChange(on => {
 						if (on) selected.add(row);
 						else selected.delete(row);

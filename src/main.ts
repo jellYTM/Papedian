@@ -53,6 +53,65 @@ export default class Papedian extends Plugin {
 			active = false;
 			modal?.close();
 		});
+
+		this.addCommand({
+			id: 'make-new-directory',
+			name: '【論文の追加】原本から論文ノートを作る',
+			callback: () => new InboxPicker(this.app, importer, note => {
+				if (enabled()) showMetadata(note);
+			}).open(),
+		});
+		this.addCommand({
+			id: 'attach-unowned-paper',
+			name: '【論文の追加】未所蔵ノートに原本を取り込む',
+			checkCallback: checking => {
+				const note = this.app.workspace.getActiveFile();
+				if (!isMetaNote(note) || this.app.metadataCache.getFileCache(note)?.frontmatter?.status !== '未所蔵') return false;
+				if (!checking) new InboxPicker(this.app, importer, () => {
+					if (enabled()) showMetadata(note);
+				}, existingMeta(this.app, note)).open();
+				return true;
+			},
+		});
+
+		this.addCommand({
+			id: 'fetch-paper-metadata',
+			name: '【書誌情報の登録】DOI から書誌情報と参考文献を取得する',
+			checkCallback: checking => {
+				const note = this.app.workspace.getActiveFile();
+				if (!isMetaNote(note)) return false;
+				if (!checking) showMetadata(note);
+				return true;
+			},
+		});
+
+		this.addCommand({
+			id: 'batch-complete-papers',
+			name: '【補完・修復】書誌情報・参考文献・リンクを一括補完する',
+			callback: () => {
+				show(new BatchMetadataModal(this.app, enabled, lookupCited));
+			},
+		});
+		this.addCommand({
+			id: 'import-paper-references',
+			name: '【補完・修復】この論文の参考文献を追加する',
+			checkCallback: checking => {
+				const note = this.app.workspace.getActiveFile();
+				if (!isMetaNote(note)) return false;
+				if (!checking) showReferences(note);
+				return true;
+			},
+		});
+		this.addCommand({
+			id: 'repair-paper-links',
+			name: '【補完・修復】原本と翻訳へのリンクを補う',
+			checkCallback: checking => {
+				const note = this.app.workspace.getActiveFile();
+				if (!isMetaNote(note)) return false;
+				if (!checking) void repairPaperLinks(this.app, note);
+				return true;
+			},
+		});
 		this.addCommand({
 			id: 'materialize-cited-papers',
 			name: '【補完・修復】引用先ノートを作成・更新する',
@@ -75,74 +134,19 @@ export default class Papedian extends Plugin {
 			callback: () => show(new MatchModal(this.app)),
 		});
 		this.addCommand({
-			id: 'cleanup-retired-refs',
-			name: '【補完・修復】移行済みの空の引用ノートを整理する',
-			callback: () => show(new CleanupModal(this.app)),
-		});
-		this.addCommand({
 			id: 'audit-citation-links',
-			name: '【補完・修復】DOI で引用リンクを確認・修正する',
+			name: '【補完・修復】グラフの引用リンクを確認・修正する',
 			callback: () => show(new CitationAuditModal(this.app)),
 		});
-		registerGraphCommands(this, show);
+		this.addCommand({
+			id: 'cleanup-retired-refs',
+			name: '【補完・修復】孤立した引用ノートを確認・整理する',
+			callback: () => show(new CleanupModal(this.app)),
+		});
+
 		registerReadingList(this);
 		registerPaperSidebar(this);
-		this.addCommand({
-			id: 'batch-complete-papers',
-			name: '【補完・修復】書誌情報・参考文献・リンクを一括補完する',
-			callback: () => {
-				show(new BatchMetadataModal(this.app, enabled, lookupCited));
-			},
-		});
-		this.addCommand({
-			id: 'repair-paper-links',
-			name: '【補完・修復】原本と翻訳へのリンクを補う',
-			checkCallback: checking => {
-				const note = this.app.workspace.getActiveFile();
-				if (!isMetaNote(note)) return false;
-				if (!checking) void repairPaperLinks(this.app, note);
-				return true;
-			},
-		});
-		this.addCommand({
-			id: 'attach-unowned-paper',
-			name: '【論文の追加】未所蔵ノートに原本を取り込む',
-			checkCallback: checking => {
-				const note = this.app.workspace.getActiveFile();
-				if (!isMetaNote(note) || this.app.metadataCache.getFileCache(note)?.frontmatter?.status !== '未所蔵') return false;
-				if (!checking) new InboxPicker(this.app, importer, () => {
-					if (enabled()) showMetadata(note);
-				}, existingMeta(this.app, note)).open();
-				return true;
-			},
-		});
-		this.addCommand({
-			id: 'import-paper-references',
-			name: '【補完・修復】この論文の参考文献を追加する',
-			checkCallback: checking => {
-				const note = this.app.workspace.getActiveFile();
-				if (!isMetaNote(note)) return false;
-				if (!checking) showReferences(note);
-				return true;
-			},
-		});
-		this.addCommand({
-			id: 'make-new-directory',
-			name: '【論文の追加】原本から論文ノートを作る',
-			callback: () => new InboxPicker(this.app, importer, note => {
-				if (enabled()) showMetadata(note);
-			}).open(),
-		});
-		this.addCommand({
-			id: 'fetch-paper-metadata',
-			name: '【書誌情報の登録】DOI から書誌情報と参考文献を取得する',
-			checkCallback: checking => {
-				const note = this.app.workspace.getActiveFile();
-				if (!isMetaNote(note)) return false;
-				if (!checking) showMetadata(note);
-				return true;
-			},
-		});
+		registerGraphCommands(this, show);
 	}
 
 	async saveSettings() {

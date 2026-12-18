@@ -7,8 +7,10 @@ import { mapRefRows, refKey, REF_PREFIX } from './ref-paths';
 export async function resolveReferences(app: App, active = () => true) {
 	if (!requireApiVersion('1.5.7')) return;
 	const sources = app.vault.getMarkdownFiles().filter(file => isMetaNote(file) &&
-		app.metadataCache.getFileCache(file)?.links?.some(link =>
-			[REF_PREFIX, '99_refs/(ref)', '03_refs/(ref)', '(ref)'].some(prefix => link.link.startsWith(prefix))));
+		app.metadataCache.getFileCache(file)?.links?.some(({ link }) => {
+			const path = link.replace(/^(?:\.\.\/)+/, '').replace(/%28/gi, '(').replace(/%29/gi, ')');
+			return [REF_PREFIX, '99_refs/(ref)', '03_refs/(ref)', '(ref)'].some(prefix => path.startsWith(prefix));
+		}));
 	if (!sources.length) return;
 	const targets = await metaTargets(app, file => app.vault.cachedRead(file));
 	for (const source of sources) {

@@ -951,3 +951,72 @@ test('left sidebar follows the active file, direct meta links and sibling assets
 	const fallback = add('01_meta/(meta)B.md');
 	assert.deepEqual(paperOwners(app, unrelated), [fallback]);
 });
+
+test('unindexed citation can be repaired once and later promoted from a relative Markdown link', async () => {
+	const { inspectCitationLinks, repairCitationLinks } = load(new URL('../src/references/audit.ts', import.meta.url));
+	const { resolveReferences } = load(new URL('../src/references/unresolved.ts', import.meta.url));
+	const { app, note } = citationVault();
+	const path = '99_refs/(ref)Old  title';
+	const key = '10.1234/old';
+	const row = '- ［1］ [[' + path + '|Label]] · Citation <!-- papedian-path ' + encodeURIComponent(path) +
+		' --> <!-- papedian-ref ' + encodeURIComponent(key) + ' unresolved -->';
+	const source = note('01_meta/sub/Source.md', {}, '# References\n' + row);
+	const target = note(path + '.md', { papedian_key: key, Doi: key, citation: 'Citation' }, '# Notes\n');
+	app.metadataCache.resolvedLinks = { [source.path]: {} };
+	app.metadataCache.unresolvedLinks = {};
+	const review = await inspectCitationLinks(app);
+	assert.equal(review.length, 1);
+	assert.equal(await repairCitationLinks(app, review), 1);
+	const relative = '../../99_refs/%28ref%29Old%20%20title.md';
+	assert.ok(source.content.includes('[Label](<' + relative + '>)'));
+	assert.equal((await inspectCitationLinks(app))[0].replacement, undefined);
+	app.metadataCache.resolvedLinks[source.path][target.path] = 1;
+	assert.deepEqual(await inspectCitationLinks(app), []);
+	app.metadataCache.getFileCache = () => ({ links: [{ link: relative }] });
+	note('01_meta/Acquired.md', { Doi: key });
+	await resolveReferences(app);
+	assert.ok(source.content.includes('[[01_meta/Acquired]]'));
+});
+
+test('orphan review protects unindexed markers, notes and links added after preview', async () => {
+	const { retiredRefs, trashRetiredRefs } = load(new URL('../src/references/cleanup.ts', import.meta.url));
+	const { app, note } = citationVault();
+	const key = '10.1234/orphan';
+	const props = { papedian_key: key, Doi: key, citation: 'Citation' };
+	const ref = note('99_refs/(ref)Orphan.md', props, '# Notes\n');
+	note('99_refs/(ref)Memo.md', props, 'Private\n---\n# Notes\n');
+	app.metadataCache.resolvedLinks = {};
+	app.metadataCache.unresolvedLinks = {};
+	const preview = await retiredRefs(app);
+	assert.equal(preview.length, 1);
+	assert.equal(preview[0].file, ref);
+	assert.equal(preview[0].target, undefined);
+	app.metadataCache.resolvedLinks = { 'Other.md': { [ref.path]: 1 } };
+	assert.equal(await trashRetiredRefs(app, preview, () => true), 0);
+	app.metadataCache.resolvedLinks = {};
+	note('01_meta/Source.md', {}, '# References\n- ［1］ [[Old]] · Citation <!-- papedian-ref 10.1234%2Forphan unresolved -->');
+	assert.equal((await retiredRefs(app)).length, 0);
+});
+
+test('reimport of a manually linked citation does not create an orphan ref', async () => {
+	const { saveReferences } = load(new URL('../src/references/save.ts', import.meta.url));
+	const { app, note } = citationVault();
+	const source = note('01_meta/Source.md', {}, '# References\n- ［1］ [[Manual]] · Paper <!-- papedian-ref 10.1234%2Fpaper linked -->');
+	assert.equal(await saveReferences(app, source, undefined, [{ number: '1', text: 'Paper', doi: '10.1234/paper' }]), false);
+});
+
+test('DOI-less refs are checked against the normalized citation and graph index', async () => {
+	const { inspectCitationLinks, repairCitationLinks } = load(new URL('../src/references/audit.ts', import.meta.url));
+	const { app, note } = citationVault();
+	const path = '99_refs/(ref)Book';
+	const key = 'text:some book';
+	const source = note('01_meta/Source.md', {}, '# References\n- ［1］ [[' + path + '|Book]] · Some book <!-- papedian-path ' +
+		encodeURIComponent(path) + ' --> <!-- papedian-ref ' + encodeURIComponent(key) + ' unresolved -->');
+	const target = note(path + '.md', { papedian_key: key, citation: 'Some  Book' }, '# Notes\n');
+	app.metadataCache.resolvedLinks = { [source.path]: {} };
+	const review = await inspectCitationLinks(app);
+	assert.equal(review[0].to, target.path);
+	app.metadataCache.resolvedLinks[source.path][target.path] = 1;
+	assert.equal(await repairCitationLinks(app, review), 0);
+	assert.deepEqual(await inspectCitationLinks(app), []);
+});
