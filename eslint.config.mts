@@ -16,7 +16,7 @@ export default defineConfig(
 		'tsconfig.json',
 	]),
 	{
-		ignores: ['tests/**/*.mjs'],
+		ignores: ['tests/**/*.mjs', 'scripts/**/*.mjs'],
 		extends: obsidianmd.configs.recommended,
 		languageOptions: {
 			globals: {
@@ -38,7 +38,7 @@ export default defineConfig(
 		},
 	},
 	{
-		files: ['tests/**/*.mjs'],
+		files: ['tests/**/*.mjs', 'scripts/**/*.mjs'],
 		extends: [js.configs.recommended],
 		languageOptions: { globals: globals.node },
 	},

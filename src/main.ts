@@ -1,4 +1,5 @@
-import { Modal, Notice, Plugin, TFile } from 'obsidian';
+import { Command, Modal, Notice, Plugin, TFile } from 'obsidian';
+import { CommandMenu } from './command-menu';
 import { BatchMetadataModal } from './metadata/batch';
 import { registerReadingList } from './reading-list';
 import { registerPaperSidebar } from './paper-sidebar';
@@ -21,7 +22,16 @@ import { repairPaperLinks } from './repair-paper-links';
 export default class Papedian extends Plugin {
 	settings!: PapedianSettings;
 
+	private readonly menuCommands: Command[] = [];
+
+	override addCommand(command: Command) {
+		// Keep the original label before Obsidian adds the plugin prefix.
+		this.menuCommands.push({ ...command });
+		return super.addCommand(command);
+	}
+
 	async onload() {
+		this.menuCommands.length = 0;
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<PapedianSettings>);
 		this.addSettingTab(new PapedianSettingTab(this.app, this));
 		registerSetup(this);
@@ -147,6 +157,10 @@ export default class Papedian extends Plugin {
 		registerReadingList(this);
 		registerPaperSidebar(this);
 		registerGraphCommands(this, show);
+
+		const openMenu = () => show(new CommandMenu(this.app, this.menuCommands));
+		super.addCommand({ id: 'open-grouped-menu', name: '【一覧】ジャンル別にコマンドを開く', callback: openMenu });
+		this.addRibbonIcon('list', 'Papedian のコマンド一覧', openMenu);
 	}
 
 	async saveSettings() {

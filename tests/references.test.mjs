@@ -1020,3 +1020,51 @@ test('DOI-less refs are checked against the normalized citation and graph index'
 	assert.equal(await repairCitationLinks(app, review), 0);
 	assert.deepEqual(await inspectCitationLinks(app), []);
 });
+
+test('command menu groups interleaved commands, filters by genre and label, and rechecks availability', async () => {
+	const { groupCommands, runCommand } = load(new URL('../src/command-menu.ts', import.meta.url));
+	let available = false;
+	const calls = [];
+	const commands = [
+		{ name: '【補完・修復】DOI を照合する', callback: async () => { calls.push('match'); } },
+		{ name: '【論文の追加】原本を選ぶ', callback: () => calls.push('add') },
+		{ name: '【補完・修復】リンクを補う', checkCallback: checking => {
+			if (available && !checking) calls.push('repair');
+			return available;
+		} },
+	];
+	const groups = groupCommands(commands, '');
+	assert.deepEqual([...groups.keys()], ['補完・修復', '論文の追加']);
+	assert.deepEqual(groups.get('補完・修復').map(item => item.label), ['DOI を照合する', 'リンクを補う']);
+	assert.equal(groups.get('補完・修復')[1].enabled, false);
+	assert.equal(groupCommands(commands, '修復　ｄｏｉ').get('補完・修復').length, 1);
+	assert.equal(groupCommands(commands, '追加 DOI').size, 0);
+	available = true;
+	const repair = groupCommands(commands, 'リンク').get('補完・修復')[0];
+	assert.equal(repair.enabled, true);
+	assert.deepEqual(calls, []);
+	available = false;
+	assert.equal(await runCommand(repair.command), false);
+	available = true;
+	assert.equal(await runCommand(repair.command), true);
+	assert.equal(await runCommand(commands[0]), true);
+	assert.deepEqual(calls, ['repair', 'match']);
+});
+
+test('cluster labels use only dedicated tags and follow visible nodes during pan and zoom', () => {
+	const { clusterNames, clusterCenters } = load(new URL('../src/graph/clusters.ts', import.meta.url));
+	assert.deepEqual(clusterNames(['#read', '#cluster/クラゲ', '#クラスタ/クラゲ', '#Cluster/睡眠', '#cluster/']),
+		['クラゲ', '睡眠']);
+	const a = { x: -5, y: 0 }, b = { x: 5, y: 5 };
+	const groups = new Map([['クラゲ', [a, b]], ['睡眠', [a]], ['トカゲ', [{ x: NaN, y: 2 }]]]);
+	const viewport = { left: -10, right: 10, top: -10, bottom: 10 };
+	const all = clusterCenters(groups, viewport, 800, 400);
+	assert.deepEqual(all.get('クラゲ'), { x: 400, y: 250 });
+	assert.deepEqual(all.get('睡眠'), { x: 200, y: 200 });
+	assert.ok(!all.has('トカゲ'));
+	const zoom = clusterCenters(groups, { ...viewport, left: 0 }, 800, 400);
+	assert.deepEqual(zoom.get('クラゲ'), { x: 400, y: 300 });
+	assert.ok(!zoom.has('睡眠'));
+	assert.equal(clusterCenters(groups, undefined, 800, 400).size, 0);
+	assert.equal(clusterCenters(groups, { ...viewport, top: 10 }, 800, 400).size, 0);
+});

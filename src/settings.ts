@@ -7,6 +7,7 @@ import type { YearGroup, YearRange } from './graph/year-colors';
 
 export interface PapedianSettings {
 	crossrefEnabled: boolean;
+	showClusters?: boolean;
 	lookupCited?: boolean;
 	yearGroups?: YearGroup[];
 	yearRange?: YearRange;

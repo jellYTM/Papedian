@@ -4,6 +4,8 @@ Papedian は Obsidian で論文の原本、書誌情報、翻訳用ノートを�
 
 [English quick start](#english-quick-start) · [初期設定](#初めて使うとき) · [開発とビルド](#開発とビルド)
 
+> 取り込み時に原本を移動します。初めての方はテスト用保管庫で PDF のコピーをお試しください。Crossref 照会は初期状態で無効です。翻訳用ノートは手動で記入します。
+
 ## インストール
 
 Obsidian 1.5.7 以降が必要です。コマンドと設定画面の言語は日本語です。
@@ -12,7 +14,11 @@ Obsidian 1.5.7 以降が必要です。コマンドと設定画面の言語は�
 2. 保管庫の `.obsidian/plugins/papedian/` に3ファイルを置きます。設定フォルダを変更している場合は、その配下の `plugins/papedian/` を使います。
 3. Obsidian を再起動し、**設定 → コミュニティプラグイン** で Papedian を有効にします。
 
-初回リリース前やソースから試す場合は、[開発とビルド](#開発とビルド) の手順で配布ファイルを生成できます。
+ソースから試す場合は、[開発とビルド](#開発とビルド) の手順で配布ファイルを生成できます。
+
+## ジャンル別にコマンドを探す
+
+左リボンのリストアイコン、または **【一覧】ジャンル別にコマンドを開く** から、ジャンルごとにまとまった一覧を開けます。標準パレットの使用履歴にかかわらず、検索中も見出しが残ります。例えば「グラフ 著者」で絞り込み、上下キーと Enter またはクリックで実行できます。開いているノートで使えない操作には利用条件が表示されます。
 
 ## 初めて使うとき
 
@@ -88,6 +94,21 @@ Git で保管庫を共有するときは `01_meta/` と `99_refs/` を一緒に�
 
 参考文献の登録時に **未所蔵にする** を選び、後から PDF を入手したら、作成済みのメタノート（`status: 未所蔵`）を開いて **【論文の追加】未所蔵ノートに原本を取り込む** を選びます。このコマンドは未所蔵のメタノートを開いているときだけ表示されます。通常の取り込みで自動的に結び付けるのは、PDF の文書情報の識別子に DOI が明記され、未所蔵ノートと一意に一致する場合です。先頭ページにしか DOI がない場合は、このコマンドから原本を指定できます。どちらも元の引用リンクを維持します。
 
+## 標準グラフにクラスタ名を表示する
+
+1. `01_meta/` または `99_refs/` の論文ノートの本文に `#cluster/クラゲ`、`#cluster/トカゲ`、`#cluster/睡眠` のようなタグを付けます。`#クラスタ/睡眠` も使えます。
+2. **【グラフの表示】タグからクラスタ名を表示・非表示にする** を実行します。もう一度実行すると消えます。初期状態はオフで、表示の切り替えは端末ごとに記憶します。
+
+プロパティの `tags` にも指定できます。例えば、クラゲの睡眠についての論文なら次の2つを追加します。
+
+```yaml
+tags:
+  - cluster/クラゲ
+  - cluster/睡眠
+```
+
+画面内で同じタグを持つ論文の中心付近に、タグの名前を1つ表示します。論文が複数のテーマに属する場合は、それぞれの位置の計算に含めます。グラフの「タグ」表示はオフでも使えます。タグを使ってノードを並べ替える処理や、引用リンクの追加は行いません。標準の全体グラフが対象で、Obsidian の内部 API に依存します。
+
 ## 標準グラフの設定とファイル検索
 
 **【グラフ設定の管理】名前を付けて保存・履歴から復元する** で、現在の設定に名前を付けて保存できます。保存した設定と自動保存履歴は同じ画面の **呼び出す** から復元します。標準グラフを開いて操作中は約1秒ごとに設定を確認し、2回続けて同じ値になった変更を直近30件まで記録します。Papedian から色分けや設定を切り替える直前にも記録します。
@@ -119,7 +140,7 @@ Git で保管庫を共有するときは `01_meta/` と `99_refs/` を一緒に�
 Papedian organizes papers and reading notes in an Obsidian vault. It links papers to the works they cite, including papers you have yet to collect. The interface is in Japanese. Obsidian 1.5.7 or later is required.
 
 1. Place `main.js`, `manifest.json`, and `styles.css` from the same [release](https://github.com/jellYTM/Papedian/releases) in `.obsidian/plugins/papedian/` inside your vault. Restart Obsidian and enable Papedian under Community plugins.
-2. Run **【初期設定】論文用フォルダとテンプレートを作る** to create missing folders and templates. Existing templates are preserved.
+2. Open the list icon in the left ribbon to browse commands by category. Run **【初期設定】論文用フォルダとテンプレートを作る** to create missing folders and templates. Existing templates are preserved.
 3. Put a PDF in `00_inbox/` and run **【論文の追加】原本から論文ノートを作る**. The plugin creates a metadata note in `01_meta/`, prepares a Markdown note for your translation, then moves the original into `02_assets/`.
 4. Open the metadata note. Use **【補完・修復】この論文の参考文献を追加する** to paste one reference per line. For online lookup, enable Crossref in the plugin settings and run **【書誌情報の登録】DOI から書誌情報と参考文献を取得する**.
 5. Open Graph view and filter with `(path:"01_meta/" OR path:"99_refs/")`. Enable arrows to see citation direction. Graph controls use internal APIs and may vary between Obsidian versions.
@@ -139,9 +160,12 @@ npm ci
 npm test
 npm run lint
 npm run build
+npm run check:release
 ```
 
 生成した `main.js` とリポジトリの `manifest.json`、`styles.css` をテスト保管庫の `.obsidian/plugins/papedian/` に配置します。開発中は `npm run dev` で変更を監視できます。
+
+[実機確認とリリース手順](docs/release.md)
 
 ## ライセンス
 
