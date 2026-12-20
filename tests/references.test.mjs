@@ -1068,3 +1068,67 @@ test('cluster labels use only dedicated tags and follow visible nodes during pan
 	assert.equal(clusterCenters(groups, undefined, 800, 400).size, 0);
 	assert.equal(clusterCenters(groups, { ...viewport, top: 10 }, 800, 400).size, 0);
 });
+
+test('zoom and manual rollups work for shared descendants and reject cycles', () => {
+	const { defaultClusters, checkedConfig, zoomLevel, resolveTopics, topicIndex } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const topic = (name, parents = []) => ({ name, id: name, tags: [name], parents, checked: true });
+	const c = checkedConfig({ ...defaultClusters(), topics: [
+		topic('生物種'), topic('クラゲ', ['生物種']), topic('鉢虫綱', ['クラゲ']), topic('ミズクラゲ', ['鉢虫綱']),
+		topic('行動'), topic('高次機能'), topic('睡眠', ['行動', '高次機能']),
+	] });
+	const names = (scale, tags = ['#ミズクラゲ', '#睡眠']) => resolveTopics(tags, topicIndex(c, zoomLevel(c, scale)));
+	assert.deepEqual(names(0.25), ['生物種', '行動', '高次機能']);
+	assert.deepEqual(names(0.5), ['クラゲ', '睡眠']);
+	assert.deepEqual(names(1), ['鉢虫綱', '睡眠']);
+	assert.deepEqual(names(2), ['ミズクラゲ', '睡眠']);
+	c.topics[4].checked = false;
+	assert.deepEqual(names(0.25), ['生物種', '高次機能']);
+	c.auto = false;
+	c.topics[0].checked = false;
+	assert.deepEqual(names(3), ['クラゲ', '高次機能']);
+	c.ancestors = true;
+	assert.deepEqual(names(3, ['#睡眠']), ['睡眠', '高次機能']);
+	assert.deepEqual(names(3, ['#cluster/未定義', '#無関係']), ['未定義']);
+	c.topics[0].parents = ['ミズクラゲ'];
+	assert.throws(() => checkedConfig(c), /循環/);
+	assert.throws(() => checkedConfig({ ...defaultClusters(), thresholds: [1, 0.5] }), /倍率/);
+});
+
+test('graph files migrate legacy snapshots once, preserve simultaneous saves and detect stale classification edits', async () => {
+	const { GraphFiles } = load(new URL('../src/graph/files.ts', import.meta.url));
+	const { defaultClusters } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const files = new Map();
+	const dirs = new Set();
+	const vault = { configDir: '.custom', adapter: {
+		exists: path => dirs.has(path) || files.has(path),
+		mkdir: path => dirs.add(path),
+		list: path => ({ files: [...files.keys()].filter(p => p.startsWith(path + '/')) }),
+		read: path => files.get(path),
+		write: (path, body) => { assert.ok(!files.has(path)); files.set(path, body); },
+		stat: path => files.has(path) ? { type: 'file', mtime: 123 } : null,
+		trashLocal: path => files.delete(path),
+	} };
+	const a = new GraphFiles(vault), b = new GraphFiles(vault);
+	const entry = { time: 100, options: { colorGroups: [], search: 'A' }, generated: [] };
+	const legacy = JSON.stringify({ version: 1, ...entry });
+	files.set('papedian-graph.json', legacy);
+	const settings = { graphPresets: [{ ...entry, name: '../名前' }], graphHistory: [entry] };
+	await a.migrate(settings);
+	await b.migrate(settings);
+	assert.equal(files.size, 4);
+	assert.equal((await a.read('shared'))[0].options.search, 'A');
+	const clusters = defaultClusters();
+	await a.saveClusters(clusters);
+	await assert.rejects(b.saveClusters(clusters), /別の端末/);
+	assert.deepEqual(await b.loadClusters(), clusters);
+	const next = { ...entry, time: 200, name: '../名前', clusters, showClusters: true };
+	await Promise.all([a.save('presets', next), b.save('presets', { ...next })]);
+	const all = await a.read('presets');
+	assert.equal(all.length, 3);
+	assert.deepEqual(all[0].clusters, clusters);
+	assert.equal(all[0].showClusters, true);
+	await a.remove(all[0]);
+	assert.equal((await b.read('presets')).length, 2);
+	assert.equal(files.get('papedian-graph.json'), legacy);
+	assert.ok([...files.keys()].slice(1).every(path => /^\.custom\/papedian-graph\/\w+\/\d{13}-[a-f0-9]{32}\.json$/.test(path)));
+});

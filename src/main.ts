@@ -1,4 +1,6 @@
 import { Command, Modal, Notice, Plugin, TFile } from 'obsidian';
+import { GraphFiles } from './graph/files';
+import { checkedConfig, defaultClusters } from './graph/topics';
 import { CommandMenu } from './command-menu';
 import { BatchMetadataModal } from './metadata/batch';
 import { registerReadingList } from './reading-list';
@@ -21,6 +23,9 @@ import { repairPaperLinks } from './repair-paper-links';
 
 export default class Papedian extends Plugin {
 	settings!: PapedianSettings;
+	graphFiles?: GraphFiles;
+	clusters = defaultClusters();
+	refreshClusters?: () => void;
 
 	private readonly menuCommands: Command[] = [];
 
@@ -33,6 +38,19 @@ export default class Papedian extends Plugin {
 	async onload() {
 		this.menuCommands.length = 0;
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<PapedianSettings>);
+		if (this.app.vault?.adapter) {
+			const files = new GraphFiles(this.app.vault);
+			try {
+				await files.migrate(this.settings);
+				const migrated = this.settings.graphHistory || this.settings.graphPresets;
+				this.settings.graphHistory = await files.read('history');
+				this.settings.graphPresets = [];
+				this.graphFiles = files;
+				if (migrated) await this.saveSettings();
+				const latest = await files.loadClusters();
+				this.clusters = this.settings.clusterOverride ? checkedConfig(this.settings.clusterOverride) : latest ?? defaultClusters();
+			} catch (error) { new Notice('グラフ設定の読み込みに失敗しました。' + String(error), 0); }
+		}
 		this.addSettingTab(new PapedianSettingTab(this.app, this));
 		registerSetup(this);
 		registerReferenceResolution(this);
@@ -164,6 +182,11 @@ export default class Papedian extends Plugin {
 	}
 
 	async saveSettings() {
-		await this.saveData(this.settings);
+		const data = { ...this.settings };
+		if (this.graphFiles) {
+			delete data.graphHistory;
+			delete data.graphPresets;
+		}
+		await this.saveData(data);
 	}
 }

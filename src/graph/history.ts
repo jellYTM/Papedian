@@ -11,12 +11,15 @@ export interface GraphSnapshot {
 	options: Record<string, unknown>;
 	generated: YearGroup[];
 	range?: YearRange;
+	clusters?: import('./topics').ClusterConfig;
+	showClusters?: boolean;
 }
 
 export function remember(history: GraphSnapshot[], entry: GraphSnapshot) {
 	const last = history[0];
 	if (last && JSON.stringify(last.options) === JSON.stringify(entry.options) &&
-		JSON.stringify(last.generated) === JSON.stringify(entry.generated)) return false;
+		JSON.stringify(last.generated) === JSON.stringify(entry.generated) && last.showClusters === entry.showClusters &&
+		JSON.stringify(last.clusters) === JSON.stringify(entry.clusters) && JSON.stringify(last.range) === JSON.stringify(entry.range)) return false;
 	history.unshift(entry);
 	history.splice(30);
 	return true;
@@ -25,12 +28,19 @@ export function remember(history: GraphSnapshot[], entry: GraphSnapshot) {
 function snapshot(plugin: Papedian, current: Record<string, unknown>): GraphSnapshot {
 	const settings = plugin.settings;
 	const options = sharedOptions(withoutHighlight(current, settings.graphHighlight));
-	return { time: Date.now(), options, generated: (settings.yearGroups ?? []).map(group => ({ query: group.query, color: { ...group.color } })), range: settings.yearRange };
+	return { time: Date.now(), options, clusters: plugin.clusters, showClusters: !!settings.showClusters, generated: (settings.yearGroups ?? []).map(group => ({ query: group.query, color: { ...group.color } })), range: settings.yearRange };
 }
 
 function capture(plugin: Papedian, current: Record<string, unknown>) {
 	const entry = snapshot(plugin, current);
-	return remember(plugin.settings.graphHistory ??= [], entry);
+	if (!remember(plugin.settings.graphHistory ??= [], entry)) return;
+	if (plugin.graphFiles) void plugin.graphFiles.save('history', entry).catch(error => {
+		const history = plugin.settings.graphHistory;
+		const i = history?.indexOf(entry) ?? -1;
+		if (i >= 0) history?.splice(i, 1);
+		new Notice(String(error));
+	});
+	else void plugin.saveSettings().catch(error => new Notice(String(error)));
 }
 
 export function beforeGraphChange(plugin: Papedian, current: Record<string, unknown>) {
@@ -38,6 +48,14 @@ export function beforeGraphChange(plugin: Papedian, current: Record<string, unkn
 	const base = withoutHighlight(current, plugin.settings.graphHighlight);
 	delete plugin.settings.graphHighlight;
 	return base;
+}
+
+export function restoreClusters(plugin: Papedian, entry: GraphSnapshot) {
+	if (!entry.clusters) return;
+	plugin.clusters = entry.clusters;
+	plugin.settings.clusterOverride = entry.clusters;
+	plugin.settings.showClusters = entry.showClusters;
+	plugin.refreshClusters?.();
 }
 
 class GraphLibrary extends Modal {
@@ -49,21 +67,25 @@ class GraphLibrary extends Modal {
 		try {
 			const graph = await graphOptions(this.app);
 			const entry = snapshot(this.plugin, graph.current);
+			const files = this.plugin.graphFiles;
+			const presets = files ? await files.read('presets') : this.plugin.settings.graphPresets ??= [];
+			const history = files ? await files.read('history') : this.plugin.settings.graphHistory ?? [];
 			if (this.closed) return;
 			let name = '';
 			new Setting(this.contentEl).setName('現在の設定を保存')
 				.addText(t => t.setPlaceholder('設定名').onChange(value => { name = value.trim(); }))
 				.addButton(b => b.setButtonText('保存').setCta().onClick(async () => {
 					if (!name) { new Notice('設定名を入力してください。'); return; }
-					const presets = this.plugin.settings.graphPresets ??= [];
-					if (presets.some(item => item.name === name)) { new Notice('別の名前を入力してください。'); return; }
-					const preset = { ...entry, name };
-					presets.unshift(preset);
-					try { await this.plugin.saveSettings(); this.close(); new Notice('設定を保存しました。'); }
-					catch (error) { presets.splice(presets.indexOf(preset), 1); new Notice(String(error)); }
+					const preset = { ...entry, name, time: Date.now() };
+					try {
+						if (files) await files.save('presets', preset);
+						else { presets.unshift(preset); await this.plugin.saveSettings(); }
+						this.close();
+						new Notice('設定を保存しました。');
+					} catch (error) { new Notice(String(error)); }
 				}));
-			this.list('保存した設定', this.plugin.settings.graphPresets ?? [], true);
-			this.list('自動保存履歴', this.plugin.settings.graphHistory ?? [], false);
+			this.list('保存した設定（新しい順）', presets, true);
+			this.list('自動保存履歴', history, false);
 		} catch (error) { this.contentEl.setText(String(error)); }
 	}
 
@@ -85,6 +107,7 @@ class GraphLibrary extends Modal {
 						graph.apply(restored);
 						this.plugin.settings.yearGroups = entry.generated;
 						this.plugin.settings.yearRange = entry.range;
+						restoreClusters(this.plugin, entry);
 						await this.plugin.saveSettings();
 						this.close();
 					} catch (error) { new Notice(String(error)); }
@@ -93,7 +116,11 @@ class GraphLibrary extends Modal {
 				const index = entries.indexOf(entry);
 				if (index < 0) return;
 				entries.splice(index, 1);
-				try { await this.plugin.saveSettings(); row.settingEl.remove(); }
+				try {
+					if (this.plugin.graphFiles) await this.plugin.graphFiles.remove(entry);
+					else await this.plugin.saveSettings();
+					row.settingEl.remove();
+				}
 				catch (error) { entries.splice(index, 0, entry); new Notice(String(error)); }
 			}));
 		}
@@ -102,7 +129,7 @@ class GraphLibrary extends Modal {
 }
 
 export function registerGraphLibrary(plugin: Papedian, show: (modal: Modal) => void) {
-	registerSharedGraph(plugin, current => beforeGraphChange(plugin, current), current => snapshot(plugin, current).options);
+	registerSharedGraph(plugin, current => beforeGraphChange(plugin, current), current => snapshot(plugin, current), entry => restoreClusters(plugin, entry));
 	plugin.addCommand({ id: 'graph-settings-history', name: '【グラフ設定の管理】名前を付けて保存・履歴から復元する',
 		callback: () => show(new GraphLibrary(plugin)) });
 	plugin.addCommand({ id: 'highlight-graph-file', name: '【グラフの検索】ファイルを選んでハイライトする',
@@ -129,11 +156,9 @@ export function registerGraphLibrary(plugin: Papedian, show: (modal: Modal) => v
 		try {
 			const current = engine.getOptions();
 			const entry = snapshot(plugin, current);
-			const signature = JSON.stringify([entry.options, entry.generated]);
+			const signature = JSON.stringify([entry.options, entry.generated, entry.clusters, entry.showClusters, entry.range]);
 			if (signature !== previous) { previous = signature; return; }
-			if (remember(plugin.settings.graphHistory ??= [], entry)) {
-				void plugin.saveSettings().catch(error => new Notice(String(error)));
-			}
+			capture(plugin, current);
 		} catch { /* A newly opened graph may still be initializing. */ }
 	}, 1000));
 }

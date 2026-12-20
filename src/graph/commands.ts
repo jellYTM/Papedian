@@ -12,7 +12,7 @@ import { YearColorModal } from './year-modal';
 export function registerGraphCommands(plugin: Papedian, show: (modal: Modal) => void) {
 	const { app } = plugin;
 	registerGraphLibrary(plugin, show);
-	registerClusters(plugin);
+	registerClusters(plugin, show);
 	let applying = false;
 	const apply = async (groups: YearGroup[], range?: YearRange) => {
 		if (applying) throw new Error('色分けを適用中です。');

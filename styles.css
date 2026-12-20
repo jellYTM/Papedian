@@ -64,3 +64,24 @@
 	font-weight: var(--font-semibold);
 	box-shadow: var(--shadow-s);
 }
+
+.papedian-topic-picker, .papedian-topic-tree {
+	max-height: 32vh;
+	overflow: auto;
+	margin: 8px 0;
+}
+.papedian-topic-picker label, .papedian-topic-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 0;
+}
+.papedian-topic-row label { flex: 1; min-width: 6em; }
+.papedian-topic-branch { margin-inline-start: 16px; border-inline-start: 1px solid var(--background-modifier-border); padding-inline-start: 8px; }
+.papedian-cluster-layer canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.papedian-cluster-layer.has-hover > div { pointer-events: auto; cursor: pointer; }
+.papedian-cluster-layer.has-hover > div:is(:hover, :focus, .is-selected) { color: var(--text-on-accent); background: var(--interactive-accent); }
+@media (prefers-reduced-motion: no-preference) {
+	.papedian-cluster-layer.has-fade > div { animation: papedian-appear 180ms ease-out; transition: transform 100ms linear; }
+}
+@keyframes papedian-appear { from { opacity: 0; } to { opacity: 1; } }

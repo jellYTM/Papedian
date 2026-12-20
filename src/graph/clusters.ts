@@ -2,6 +2,9 @@ import { App, getAllTags, Notice, TFile, View } from 'obsidian';
 import type Papedian from '../main';
 import { isMetaNote } from '../metadata/note';
 import { isReferenceNote } from '../references/library';
+import { ClusterLines } from './lines';
+import { ClusterConfig, resolveTopics, topicIndex, zoomLevel } from './topics';
+import { TopicModal } from './topic-modal';
 import { graphOptions } from './year-colors';
 
 interface Point { x: number; y: number }
@@ -9,6 +12,7 @@ interface GraphNode extends Point { id: string }
 interface Renderer {
 	containerEl: HTMLElement;
 	nodes: GraphNode[];
+	scale?: number;
 	viewport?: { left: number; right: number; top: number; bottom: number };
 }
 
@@ -22,7 +26,7 @@ export function clusterNames(tags: string[]) {
 }
 
 // Keep references to the moving nodes. Only the tagged subset needs frequent updates.
-function members(app: App, nodes: GraphNode[]) {
+function members(app: App, nodes: GraphNode[], index: ReturnType<typeof topicIndex>) {
 	const groups = new Map<string, GraphNode[]>();
 	for (const node of nodes) {
 		if (typeof node.id !== 'string' || !node.id.endsWith('.md')) continue;
@@ -30,7 +34,7 @@ function members(app: App, nodes: GraphNode[]) {
 		if (!(file instanceof TFile) || !(isMetaNote(file) || isReferenceNote(file))) continue;
 		const cache = app.metadataCache.getFileCache(file);
 		if (!cache) continue;
-		for (const name of clusterNames(getAllTags(cache) ?? [])) {
+		for (const name of resolveTopics(getAllTags(cache) ?? [], index)) {
 			const group = groups.get(name) ?? [];
 			group.push(node);
 			groups.set(name, group);
@@ -62,9 +66,15 @@ class Labels {
 	private labels = new Map<string, HTMLElement>();
 	private groups = new Map<string, GraphNode[]>();
 	private refreshAt = 0;
+	private lines: ClusterLines;
+	private index?: ReturnType<typeof topicIndex>;
+	private level?: number;
 
-	constructor(readonly renderer: Renderer) {
+	constructor(readonly renderer: Renderer, private config: ClusterConfig) {
 		this.layer = renderer.containerEl.createDiv({ cls: 'papedian-cluster-layer' });
+		this.layer.toggleClass('has-hover', config.lines === 'hover');
+		this.layer.toggleClass('has-fade', config.fade);
+		this.lines = new ClusterLines(this.layer);
 	}
 
 	remove() { this.layer.remove(); }
@@ -73,8 +83,14 @@ class Labels {
 		const width = this.layer.clientWidth, height = this.layer.clientHeight;
 		if (!width || !height) return;
 		const now = Date.now();
+		const level = zoomLevel(this.config, this.renderer.scale ?? 1);
+		if (!this.index || level !== this.level) {
+			this.level = level;
+			this.index = topicIndex(this.config, level);
+			this.refreshAt = 0;
+		}
 		if (now >= this.refreshAt) {
-			this.groups = members(app, this.renderer.nodes);
+			this.groups = members(app, this.renderer.nodes, this.index);
 			this.refreshAt = now + 1500;
 		}
 		const centers = clusterCenters(this.groups, this.renderer.viewport, width, height);
@@ -84,9 +100,13 @@ class Labels {
 			this.labels.delete(name);
 		}
 		for (const name of centers.keys()) {
-			if (!this.labels.has(name)) this.labels.set(name, this.layer.createDiv({ text: name }));
+			if (this.labels.has(name)) continue;
+			const el = this.layer.createDiv({ text: name });
+			if (this.config.lines === 'hover') this.lines.bind(el, name);
+			this.labels.set(name, el);
 		}
 		const placed: Point[] = [];
+		const positions = new Map<string, Point>();
 		for (const [name, el] of this.labels) {
 			const center = centers.get(name)!;
 			const x = Math.clamp(Math.round(center.x), Math.min(90, width / 2), Math.max(width - 90, width / 2));
@@ -100,12 +120,14 @@ class Labels {
 				}
 			}
 			placed.push({ x, y });
+			positions.set(name, { x, y });
 			el.setCssProps({ '--cluster-x': x + 'px', '--cluster-y': y + 'px' });
 		}
+		this.lines.draw(this.config, this.labels, positions, this.groups, this.index.relations, this.renderer.viewport);
 	}
 }
 
-export function registerClusters(plugin: Papedian) {
+export function registerClusters(plugin: Papedian, show: (modal: TopicModal) => void) {
 	const layers = new Map<View, Labels>();
 	let timer: number | undefined;
 	let active = true;
@@ -124,7 +146,7 @@ export function registerClusters(plugin: Papedian) {
 			let layer = layers.get(view);
 			if (layer?.renderer !== renderer) {
 				layer?.remove();
-				layer = new Labels(renderer);
+				layer = new Labels(renderer, plugin.clusters);
 				layers.set(view, layer);
 			}
 			layer.draw(plugin.app);
@@ -141,7 +163,13 @@ export function registerClusters(plugin: Papedian) {
 			try { update(); } catch (error) { stop(); new Notice('クラスタ名の表示を停止しました。' + String(error)); }
 		}, 100);
 	};
-	plugin.register(() => { active = false; stop(); });
+	plugin.refreshClusters = () => {
+		stop();
+		if (plugin.settings.showClusters) start();
+	};
+	plugin.register(() => { active = false; stop(); delete plugin.refreshClusters; });
+	plugin.addCommand({ id: 'manage-graph-clusters', name: '【グラフの表示】クラスタの階層・タグ・接続線を管理する',
+		callback: () => show(new TopicModal(plugin)) });
 	if (plugin.settings.showClusters) start();
 	plugin.addCommand({
 		id: 'toggle-graph-clusters',
@@ -155,7 +183,7 @@ export function registerClusters(plugin: Papedian) {
 				if (enable) start();
 				else stop();
 				await plugin.saveSettings();
-				new Notice(enable ? 'クラスタ名を表示します。論文に #cluster/クラゲ などのタグを付けてください。' : 'クラスタ名を非表示にしました。');
+				new Notice(enable ? 'クラスタ名を表示します。タグと階層はクラスタ管理で設定できます。' : 'クラスタ名を非表示にしました。');
 			} catch (error) { new Notice(String(error)); }
 		},
 	});

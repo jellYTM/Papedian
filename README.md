@@ -109,11 +109,24 @@ tags:
 
 画面内で同じタグを持つ論文の中心付近に、タグの名前を1つ表示します。論文が複数のテーマに属する場合は、それぞれの位置の計算に含めます。グラフの「タグ」表示はオフでも使えます。タグを使ってノードを並べ替える処理や、引用リンクの追加は行いません。標準の全体グラフが対象で、Obsidian の内部 API に依存します。
 
+### 普通のタグを階層にまとめる
+
+**【グラフの表示】クラスタの階層・タグ・接続線を管理する** を開きます。グラフを開いていないときも編集できます。
+
+1. **追加** で「生物種」を作ります。親とタグは空欄で構いません。**一覧に戻って確認** で編集を続けます。
+2. **子を追加** で「クラゲ」→「鉢虫綱」→「ミズクラゲ」の順に作り、最後の分類に既存の `#ミズクラゲ` を指定します。手入力も可能です。ノートのタグは変更しません。
+3. 複数の親を持たせたい場合は **編集** で親を複数選びます。「睡眠」の親を「行動」と「高次機能」にすれば、両方に同じ論文が入ります。↗ は複数の親を持つ項目です。同じラベル内で論文を重複カウントしません。ドラッグして別の項目に重ねた場合は親をその1項目に変更します。親を削除しても子は残ります。
+4. **グラフにクラスタ名を表示** をオンにして **グラフに反映** で保存します。画面を閉じるだけなら変更は破棄されます。
+
+ズーム連動ではチェックした枝が対象です。既定では0.5倍未満で第1階層、0.5倍から第2階層、1倍から第3階層、2倍から第4階層を表示します。倍率の追加・変更が可能です。末端まで到達した分類はそのまま残ります。手動モードでは表示したい項目にチェックし、親を選ぶと子孫をまとめます。親子両方を見たい場合は「親クラスタ名も表示」を有効にします。
+
+所属線は非表示、ラベルにマウスを重ねたとき・タップ時、常時表示から選びます。タップで固定し、再タップで解除します。表示中の親子間の線は別に切り替えられます。これらの線は描画専用で、引用やグラフの配置を変更しません。標準グラフ自身のタグノードが不要ならグラフの「タグ」をオフにしてください。
+
 ## 標準グラフの設定とファイル検索
 
-**【グラフ設定の管理】名前を付けて保存・履歴から復元する** で、現在の設定に名前を付けて保存できます。保存した設定と自動保存履歴は同じ画面の **呼び出す** から復元します。標準グラフを開いて操作中は約1秒ごとに設定を確認し、2回続けて同じ値になった変更を直近30件まで記録します。Papedian から色分けや設定を切り替える直前にも記録します。
+**【グラフ設定の管理】名前を付けて保存・履歴から復元する** で、現在の設定に名前を付けて保存できます。保存した設定と自動保存履歴は同じ画面の **呼び出す** から復元します。標準グラフを開いて操作中は約1秒ごとに設定を確認し、2回続けて同じ値になった変更を記録します。画面には最新30件を表示します。古いファイルは自動削除しません。Papedian から色分けや設定を切り替える直前にも記録します。
 
-対象は検索条件、色グループ、矢印、ノードの大きさ、線の太さ、反発力などです。ズーム倍率やノードの座標は対象外です。名前付き設定と履歴は各端末の Papedian の `data.json` に保存します。端末間で設定を渡すときは **【グラフ設定の共有】現在の設定をファイルに書き出す** と **【グラフ設定の共有】ファイルから設定を読み込む** を使います。
+対象は検索条件、色グループ、矢印、ノードの大きさ、線の太さ、反発力などです。ズーム倍率やノードの座標は対象外です。名前付き設定と履歴には分類、表示階層、所属線の設定も含まれます。同名で保存すると別の版として残り、新しい順に選べます。端末間で設定を渡すときは **【グラフ設定の共有】現在の設定をファイルに書き出す** と **【グラフ設定の共有】ファイルから設定を読み込む** を使います。
 
 **【グラフの検索】ファイルを選んでハイライトする** で名前やパスを入力してファイルを選ぶと、対象をピンクで強調します。必要に応じて検索条件や孤立ノード・添付ファイルの表示を一時的に変更します。**【グラフの検索】ハイライトを解除する** で元の表示に戻せます。ハイライト中の一時的な変更は、名前付き設定や自動保存履歴、共有用の設定から除きます。
 
@@ -131,9 +144,18 @@ tags:
 
 ### 標準グラフの設定を端末間で共有する
 
-希望の表示になっている端末で **【グラフ設定の共有】現在の設定をファイルに書き出す** を実行し、保管庫直下の `papedian-graph.json` を Git に追加して同期します。もう一方の端末で **【グラフ設定の共有】ファイルから設定を読み込む** を実行すると、検索式、色グループ、矢印、ノードや線の表示、力の設定が反映されます。ズームと設定パネルの開閉は端末ごとに保持します。設定を共有したいときに保存する方式です。両端末で同じプラグイン更新が必要です。
+両端末を同じ版に更新し、保管庫の設定フォルダ内の `papedian-graph/` を同期します。通常は `.obsidian/papedian-graph/` です。保存ごとに時刻と固有 ID を使った JSON を作ります。分類名、タグ、ファイルパスや検索語を含み得るため、同期先の公開範囲に注意してください。
 
-既存の `.obsidian/graph.json` が Git で競合する場合は、共有設定を保存してコミットした後、保管庫側で `/.obsidian/graph.json` を `.gitignore` に追加し、`git rm --cached -- .obsidian/graph.json` とその変更をコミットします。別端末では pull 後に共有設定を読み込みます。
+| フォルダ | 内容 |
+|---|---|
+| `clusters/` | クラスタ管理で反映した分類と表示方法。共有の最新版を開くと編集中の内容を置き換えます |
+| `presets/` | 名前付き設定の各版。削除は該当する版だけを対象にします |
+| `history/` | 自動保存履歴 |
+| `shared/` | **【グラフ設定の共有】現在の設定をファイルに書き出す** で保存した各版 |
+
+同期後に **【グラフ設定の共有】ファイルから設定を読み込む** を実行すると最新の共有設定を復元します。設定の復元で呼び出した分類は端末内で優先されます。共有の分類に戻すにはクラスタ管理で **共有の最新版を開く** → **グラフに反映** を実行します。異なる端末の同時変更を自動で統合する機能はありません。
+
+旧 `data.json` の履歴と名前付き設定は起動時に移行します。旧 `papedian-graph.json` は新しい共有設定がないときに読み込み、元ファイルは残します。Git で競合を減らすには共有先を確認したうえで、保管庫側で `.obsidian/graph.json` とプラグインの `data.json` を端末ごとの管理にします。追跡済みのファイルは .gitignore の追加だけでは追跡が続きます。Papedian は Git の設定を変更しません。
 
 ## English quick start
 
@@ -149,7 +171,7 @@ Papedian organizes papers and reading notes in an Obsidian vault. It links paper
 
 PDF processing runs locally. Crossref lookup is off by default. Enabling it sends the paper DOI to Crossref, which can see your IP address. A separate setting allows requests for cited DOIs. PDF contents and personal notes stay in the vault.
 
-Citations are stored in the source note under `# References`. When a unique matching paper is added, Papedian updates the links. Generated reference notes with an empty notes section and no remaining backlinks may move to the vault’s `.trash/` folder. Graph history is stored in plugin settings. Exporting shared graph settings writes filters and color groups to `papedian-graph.json` in the vault root.
+Citations are stored in the source note under `# References`. When a unique matching paper is added, Papedian updates the links. Generated reference notes with an empty notes section and no remaining backlinks may move to the vault’s `.trash/` folder. Graph history, presets, topic hierarchies and exports use separate JSON files under `.obsidian/papedian-graph/` by default. They may contain tags, filters and paths. Only sync them to trusted locations.
 
 ## 開発とビルド
 
