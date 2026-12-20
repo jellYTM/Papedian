@@ -1,9 +1,11 @@
+import { paintNodes } from './cluster-source';
 import type { ClusterConfig } from './topics';
 
 interface Point { x: number; y: number }
 interface Viewport { left: number; top: number; right: number; bottom: number }
 
 export class ClusterLines {
+	dirty = true;
 	private canvas: HTMLCanvasElement;
 	private selected?: string;
 	private hovered?: string;
@@ -15,26 +17,28 @@ export class ClusterLines {
 	bind(el: HTMLElement, name: string) {
 		el.tabIndex = 0;
 		el.setAttribute('role', 'button');
-		el.onpointerenter = e => { if (e.pointerType !== 'touch') this.hovered = name; };
-		el.onpointerleave = () => { this.hovered = undefined; };
-		el.onclick = () => { this.selected = this.selected === name ? undefined : name; };
+		el.onpointerenter = e => { this.dirty = true; if (e.pointerType !== 'touch') this.hovered = name; };
+		el.onpointerleave = () => { this.dirty = true; this.hovered = undefined; };
+		el.onclick = () => { this.dirty = true; this.selected = this.selected === name ? undefined : name; };
 		el.onkeydown = e => {
 			if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
-			if (e.key === 'Escape') this.selected = undefined;
+			if (e.key === 'Escape') { this.selected = undefined; this.dirty = true; }
 		};
 	}
 
 	draw(c: ClusterConfig, labels: Map<string, HTMLElement>, positions: Map<string, Point>,
-		groups: Map<string, Point[]>, relations: Map<string, Set<string>>, viewport?: Viewport) {
+		groups: Map<string, Point[]>, relations: Map<string, Set<string>>, viewport: Viewport | undefined,
+		colors: Map<Point, string[]>, nodeScale: number) {
 		if (this.selected && !positions.has(this.selected)) this.selected = undefined;
 		if (this.hovered && !positions.has(this.hovered)) this.hovered = undefined;
 		const current = this.hovered ?? this.selected;
 		for (const [name, el] of labels) {
-			if (c.lines !== 'hover') continue;
+			if (c.lines !== 'hover' || !this.dirty && el.hasAttribute('aria-pressed')) continue;
 			el.toggleClass('is-selected', name === this.selected);
 			el.setAttribute('aria-pressed', String(name === this.selected));
 		}
-		if (!viewport || (!c.relations && (c.lines === 'off' || (c.lines === 'hover' && !current)))) {
+		this.dirty = false;
+		if (!viewport || (!colors.size && !c.relations && (c.lines === 'off' || (c.lines === 'hover' && !current)))) {
 			this.canvas.hide();
 			return;
 		}
@@ -60,6 +64,10 @@ export class ClusterLines {
 			}
 		}
 		ctx.stroke();
+		if (colors.size) {
+			paintNodes(ctx, colors, viewport, nodeScale);
+			ctx.globalAlpha = 0.65;
+		}
 		if (!c.relations) return;
 		ctx.setLineDash([8, 3, 2, 3]);
 		ctx.lineWidth = 2;

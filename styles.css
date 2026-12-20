@@ -82,6 +82,20 @@
 .papedian-cluster-layer.has-hover > div { pointer-events: auto; cursor: pointer; }
 .papedian-cluster-layer.has-hover > div:is(:hover, :focus, .is-selected) { color: var(--text-on-accent); background: var(--interactive-accent); }
 @media (prefers-reduced-motion: no-preference) {
-	.papedian-cluster-layer.has-fade > div { animation: papedian-appear 180ms ease-out; transition: transform 100ms linear; }
+	.papedian-cluster-layer.has-fade > div { animation: papedian-appear 180ms ease-out; }
 }
 @keyframes papedian-appear { from { opacity: 0; } to { opacity: 1; } }
+
+.papedian-cluster-layer > div.is-crowded { opacity: .55; pointer-events: none; }
+.papedian-cluster-layer > div.has-cluster-color {
+	border-color: var(--papedian-cluster-color);
+}
+.papedian-cluster-layer > div.has-cluster-color::before {
+	content: "";
+	display: inline-block;
+	width: .65em;
+	height: .65em;
+	margin-inline-end: .4em;
+	background: var(--papedian-cluster-color);
+	border-radius: 50%;
+}

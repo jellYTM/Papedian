@@ -1,7 +1,8 @@
-import { getAllTags, Modal, Notice, Setting } from 'obsidian';
+import { Modal, Notice, Setting } from 'obsidian';
 import type Papedian from '../main';
-import { checkedConfig, ClusterConfig, defaultClusters, Topic, uid } from './topics';
-import { graphPapers } from './year-colors';
+import { checkedConfig, ClusterConfig, defaultClusters, tagKey, Topic, uid } from './topics';
+import { sourceControls } from './source-controls';
+import { pickTagTopics, vaultTags } from './tag-picker';
 
 const split = (s: string) => [...new Set(s.split(/[、,\s]+/).map(v => v.replace(/^#/, '')).filter(Boolean))];
 
@@ -10,7 +11,7 @@ export class TopicModal extends Modal {
 	private enabled: boolean;
 	private collapsed = new Set<string>();
 	private drag?: string;
-	private tags?: string[];
+	private tags?: ReturnType<typeof vaultTags>;
 	private closed = false;
 
 	constructor(private plugin: Papedian) {
@@ -30,13 +31,18 @@ export class TopicModal extends Modal {
 		const toggle = (name: string, value: boolean, change: (on: boolean) => void) =>
 			new Setting(el).setName(name).addToggle(t => t.setValue(value).onChange(change));
 		toggle('グラフにクラスタ名を表示', this.enabled, on => { this.enabled = on; });
-		toggle('ズーム倍率で階層を切り替える', c.auto, on => { c.auto = on; this.render(); });
-		if (c.auto) new Setting(el).setName('次の階層を表示する倍率').setDesc('小さい順にカンマで区切ります。')
-			.addText(t => t.setValue(c.thresholds.join(', ')).onChange(v => { c.thresholds = v.split(/[,、]/).map(Number); }));
-		el.createEl('p', { text: c.auto ? '表示する枝にチェック。親を外すとその枝全体が非表示になります。'
-			: '表示する名前にチェック。親を選ぶと子孫の論文もまとめます。' });
-		new Setting(el).setName('分類とタグ').setDesc('複数の親は編集で指定。ドラッグで親を変更できます。')
-			.addButton(b => b.setButtonText('追加').onClick(() => this.edit()))
+		sourceControls(el, c, () => this.render());
+		const usesTopics = c.source !== 'author';
+		if (usesTopics) this.renderTopics(el, c);
+		new Setting(el).setName('論文への所属線').addDropdown(d => d.addOptions({
+			off: '非表示', hover: 'マウスを重ねたとき・タップ時', always: '常に表示',
+		}).setValue(c.lines).onChange(v => { c.lines = v as ClusterConfig['lines']; }));
+		if (usesTopics) {
+			toggle('親クラスタ名も表示', c.ancestors, on => { c.ancestors = on; });
+			toggle('表示中の親子を線で結ぶ', c.relations, on => { c.relations = on; });
+		}
+		toggle('ラベルを滑らかに表示', c.fade, on => { c.fade = on; });
+		new Setting(el)
 			.addButton(b => b.setButtonText('共有の最新版を開く').onClick(async () => {
 				try {
 					const latest = await this.plugin.graphFiles?.loadClusters();
@@ -45,6 +51,44 @@ export class TopicModal extends Modal {
 					if (!this.closed) this.render();
 				} catch (error) { new Notice(String(error)); }
 			}));
+		new Setting(el).addButton(b => b.setButtonText('グラフに反映').setCta().onClick(async () => {
+			b.setDisabled(true);
+			try {
+				const config = checkedConfig(structuredClone(c));
+				if (!this.plugin.graphFiles) throw new Error('グラフ設定の保存先を確認してください。');
+				await this.plugin.graphFiles.saveClusters(config);
+				if (this.closed) return;
+				this.plugin.clusters = config;
+				delete this.plugin.settings.clusterOverride;
+				this.plugin.settings.showClusters = this.enabled;
+				this.plugin.refreshClusters?.();
+				await this.plugin.saveSettings();
+				this.close();
+			} catch (error) { b.setDisabled(false); new Notice(String(error)); }
+		}));
+	}
+
+	private renderTopics(el: HTMLElement, c: ClusterConfig) {
+		new Setting(el).setName('ズーム倍率で階層を切り替える')
+			.addToggle(t => t.setValue(c.auto).onChange(on => { c.auto = on; this.render(); }));
+		if (c.auto) new Setting(el).setName('次の階層を表示する倍率').setDesc('小さい順にカンマで区切ります。')
+			.addText(t => t.setValue(c.thresholds.join(', ')).onChange(v => { c.thresholds = v.split(/[,、]/).map(Number); }));
+		el.createEl('p', { text: c.auto ? '表示する枝にチェック。親を外すとその枝全体が非表示になります。'
+			: '表示する名前にチェック。親を選ぶと子孫の論文もまとめます。' });
+		new Setting(el).setName('既存のタグから分類を作る')
+			.addButton(b => b.setButtonText('タグから追加').setCta().onClick(() => {
+				this.titleEl.setText('既存のタグから分類を作る');
+				pickTagTopics(el, this.tags ??= vaultTags(this.app), c.topics, result => {
+					if (result) {
+						c.topics = result;
+						this.collapsed.clear();
+						new Notice('一覧に追加しました。「グラフに反映」で保存してください。');
+					}
+					this.render();
+				});
+			}));
+		new Setting(el).setName('分類とタグ').setDesc('複数の親は編集で指定。ドラッグで親を変更できます。')
+			.addButton(b => b.setButtonText('追加').onClick(() => this.edit()));
 		const tree = el.createDiv({ cls: 'papedian-topic-tree' });
 		const seen = new Set<string>();
 		const walk = (parent: string, root: HTMLElement) => {
@@ -82,27 +126,6 @@ export class TopicModal extends Modal {
 			}
 		};
 		walk('', tree);
-		new Setting(el).setName('論文への所属線').addDropdown(d => d.addOptions({
-			off: '非表示', hover: 'マウスを重ねたとき・タップ時', always: '常に表示',
-		}).setValue(c.lines).onChange(v => { c.lines = v as ClusterConfig['lines']; }));
-		toggle('親クラスタ名も表示', c.ancestors, on => { c.ancestors = on; });
-		toggle('表示中の親子を線で結ぶ', c.relations, on => { c.relations = on; });
-		toggle('ラベルを滑らかに表示', c.fade, on => { c.fade = on; });
-		new Setting(el).addButton(b => b.setButtonText('グラフに反映').setCta().onClick(async () => {
-			b.setDisabled(true);
-			try {
-				const config = checkedConfig(structuredClone(c));
-				if (!this.plugin.graphFiles) throw new Error('グラフ設定の保存先を確認してください。');
-				await this.plugin.graphFiles.saveClusters(config);
-				if (this.closed) return;
-				this.plugin.clusters = config;
-				delete this.plugin.settings.clusterOverride;
-				this.plugin.settings.showClusters = this.enabled;
-				this.plugin.refreshClusters?.();
-				await this.plugin.saveSettings();
-				this.close();
-			} catch (error) { b.setDisabled(false); new Notice(String(error)); }
-		}));
 	}
 
 	private replace(topic: Topic) {
@@ -121,7 +144,11 @@ export class TopicModal extends Modal {
 		const el = this.contentEl;
 		el.empty();
 		this.titleEl.setText(original ? 'クラスタを編集' : 'クラスタを追加');
-		new Setting(el).setName('表示名').addText(input => input.setValue(t.name).onChange(v => { t.name = v.trim(); }));
+		new Setting(el).setName('表示名').setDesc('同名のタグは大文字・小文字を区別せず自動で認識します。')
+			.addText(input => input.setValue(t.name).onChange(v => {
+				t.name = v.trim().replace(/^#/, '').trim();
+				render();
+			}));
 		el.createEl('h4', { text: '親クラスタ（複数選択可）' });
 		const parents = el.createDiv({ cls: 'papedian-topic-picker' });
 		const option = (root: HTMLElement, name: string, values: string[], key: string) => {
@@ -135,19 +162,18 @@ export class TopicModal extends Modal {
 			label.createSpan({ text: name });
 		};
 		for (const p of this.draft.topics) if (p.id !== t.id) option(parents, p.name, t.parents, p.id);
-		this.tags ??= [...new Set(graphPapers(this.app).flatMap(file => {
-			const cache = this.app.metadataCache.getFileCache(file);
-			return cache ? (getAllTags(cache) ?? []).map(tag => tag.slice(1)) : [];
-		}))].sort();
+		const choices = (this.tags ??= vaultTags(this.app)).map(t => t.tag);
 		el.createEl('h4', { text: 'この分類に含めるタグ' });
+		const automatic = el.createEl('p');
 		const search = el.createEl('input', { type: 'search', attr: { placeholder: '既存のタグを検索' } });
 		const tags = el.createDiv({ cls: 'papedian-topic-picker' });
 		const render = () => {
 			tags.empty();
+			automatic.setText(t.name ? '#' + t.name + '（同名で自動認識）' : '表示名を入力すると、同名のタグも認識します。');
 			const q = search.value.replace(/^#/, '').toLowerCase();
-			const choices = [...new Set([...t.tags, ...this.tags ?? []])].filter(tag => tag.toLowerCase().includes(q));
-			for (const tag of choices.slice(0, 80)) option(tags, '#' + tag, t.tags, tag);
-			if (choices.length > 80) tags.createEl('p', { text: '先頭80件を表示しています。検索で絞り込めます。' });
+			const matches = [...new Set([...t.tags, ...choices])].filter(tag => tagKey(tag) !== tagKey(t.name) && tag.toLowerCase().includes(q));
+			for (const tag of matches.slice(0, 80)) option(tags, '#' + tag, t.tags, tag);
+			if (matches.length > 80) tags.createEl('p', { text: '先頭80件を表示しています。検索で絞り込めます。' });
 		};
 		search.oninput = render;
 		render();

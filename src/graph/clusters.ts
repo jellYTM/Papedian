@@ -1,9 +1,10 @@
-import { App, getAllTags, Notice, TFile, View } from 'obsidian';
+import { App, Notice, View } from 'obsidian';
 import type Papedian from '../main';
-import { isMetaNote } from '../metadata/note';
-import { isReferenceNote } from '../references/library';
+import { VisibleGroups } from './visible-groups';
+import { clusterColor, ClusterSource, members, minimumPapers } from './cluster-source';
+import { LabelLayout, Placement } from './label-layout';
 import { ClusterLines } from './lines';
-import { ClusterConfig, resolveTopics, topicIndex, zoomLevel } from './topics';
+import { ClusterConfig, topicIndex, zoomLevel } from './topics';
 import { TopicModal } from './topic-modal';
 import { graphOptions } from './year-colors';
 
@@ -13,6 +14,7 @@ interface Renderer {
 	containerEl: HTMLElement;
 	nodes: GraphNode[];
 	scale?: number;
+	nodeScale?: number;
 	viewport?: { left: number; right: number; top: number; bottom: number };
 }
 
@@ -25,25 +27,7 @@ export function clusterNames(tags: string[]) {
 	return [...names];
 }
 
-// Keep references to the moving nodes. Only the tagged subset needs frequent updates.
-function members(app: App, nodes: GraphNode[], index: ReturnType<typeof topicIndex>) {
-	const groups = new Map<string, GraphNode[]>();
-	for (const node of nodes) {
-		if (typeof node.id !== 'string' || !node.id.endsWith('.md')) continue;
-		const file = app.vault.getAbstractFileByPath(node.id);
-		if (!(file instanceof TFile) || !(isMetaNote(file) || isReferenceNote(file))) continue;
-		const cache = app.metadataCache.getFileCache(file);
-		if (!cache) continue;
-		for (const name of resolveTopics(getAllTags(cache) ?? [], index)) {
-			const group = groups.get(name) ?? [];
-			group.push(node);
-			groups.set(name, group);
-		}
-	}
-	return groups;
-}
-
-export function clusterCenters(groups: Map<string, Point[]>, viewport: Renderer['viewport'], width: number, height: number) {
+export function clusterCenters(groups: Map<string, Point[]>, viewport: Renderer['viewport'], width: number, height: number, limit = Infinity) {
 	const centers = new Map<string, Point>();
 	if (!viewport || !width || !height) return centers;
 	const { left, top, right, bottom } = viewport;
@@ -57,6 +41,7 @@ export function clusterCenters(groups: Map<string, Point[]>, viewport: Renderer[
 			count++;
 		}
 		if (count) centers.set(name, { x: x / count, y: y / count });
+		if (centers.size >= limit) break;
 	}
 	return centers;
 }
@@ -64,11 +49,19 @@ export function clusterCenters(groups: Map<string, Point[]>, viewport: Renderer[
 class Labels {
 	private layer: HTMLElement;
 	private labels = new Map<string, HTMLElement>();
-	private groups = new Map<string, GraphNode[]>();
+	private visible = new VisibleGroups<GraphNode>();
+	private relations = new Map<string, Set<string>>();
 	private refreshAt = 0;
+	private layout = new LabelLayout();
+	private positions = new Map<string, Placement>();
+	private frame?: number;
+	private lastView?: Renderer['viewport'];
+	private lastWidth = 0;
+	private lastHeight = 0;
 	private lines: ClusterLines;
 	private index?: ReturnType<typeof topicIndex>;
 	private level?: number;
+	private source?: ClusterSource;
 
 	constructor(readonly renderer: Renderer, private config: ClusterConfig) {
 		this.layer = renderer.containerEl.createDiv({ cls: 'papedian-cluster-layer' });
@@ -77,53 +70,99 @@ class Labels {
 		this.lines = new ClusterLines(this.layer);
 	}
 
-	remove() { this.layer.remove(); }
+	start(app: App) {
+		const tick = () => {
+			try {
+				this.draw(app);
+				this.frame = this.layer.win.requestAnimationFrame(tick);
+			} catch (error) {
+				this.remove();
+				new Notice('クラスタ名の表示を停止しました。' + String(error));
+			}
+		};
+		tick();
+	}
+
+	remove() {
+		if (this.frame !== undefined) this.layer.win.cancelAnimationFrame(this.frame);
+		this.layer.remove();
+	}
 
 	draw(app: App) {
 		const width = this.layer.clientWidth, height = this.layer.clientHeight;
 		if (!width || !height) return;
 		const now = Date.now();
-		const level = zoomLevel(this.config, this.renderer.scale ?? 1);
-		if (!this.index || level !== this.level) {
-			this.level = level;
-			this.index = topicIndex(this.config, level);
+		const scale = this.renderer.scale ?? 1;
+		const source = this.config.source ?? 'topics';
+		const level = source === 'author' ? -1 : zoomLevel(this.config, scale);
+		if (source !== this.source) {
+			this.source = source;
+			this.index = undefined;
 			this.refreshAt = 0;
 		}
+		if (!this.index || level !== this.level) {
+			this.level = level;
+			this.index = source === 'author'
+				? { tags: new Map(), relations: new Map() } : topicIndex(this.config, level);
+			this.relations = source === 'mixed'
+				? new Map([...this.index.relations].map(([name, parents]) =>
+					['#' + name, new Set([...parents].map(parent => '#' + parent))]))
+				: this.index.relations;
+			this.refreshAt = 0;
+		}
+		const viewport = this.renderer.viewport;
+		if (now < this.refreshAt && this.lastView === viewport && this.lastWidth === width &&
+			this.lastHeight === height && !this.lines.dirty) return;
+		this.lastView = viewport;
+		this.lastWidth = width;
+		this.lastHeight = height;
+		const minimum = minimumPapers(this.config);
 		if (now >= this.refreshAt) {
-			this.groups = members(app, this.renderer.nodes, this.index);
+			const result = members(app, this.renderer.nodes, this.index, source);
+			this.visible.reset(result.groups, minimum, result.refs);
 			this.refreshAt = now + 1500;
 		}
-		const centers = clusterCenters(this.groups, this.renderer.viewport, width, height);
+		this.visible.update(viewport, this.config.labelLimit ?? 8, minimum, !!this.config.colorNodes);
+		const centers = clusterCenters(this.visible.groups, viewport, width, height);
 		for (const [name, el] of this.labels) {
 			if (centers.has(name)) continue;
 			el.remove();
 			this.labels.delete(name);
 		}
 		for (const name of centers.keys()) {
-			if (this.labels.has(name)) continue;
-			const el = this.layer.createDiv({ text: name });
+			const count = this.visible.counts.get(name);
+			const title = name + ' · 画面内のメタノート ' + count + ' 件';
+			const current = this.labels.get(name);
+			if (current) {
+				if (current.title !== title) current.title = title;
+				continue;
+			}
+			const el = this.layer.createDiv({ text: name, attr: { title } });
+			if (this.config.colorNodes) {
+				el.addClass('has-cluster-color');
+				el.setCssProps({ '--papedian-cluster-color': clusterColor(name) });
+			}
 			if (this.config.lines === 'hover') this.lines.bind(el, name);
 			this.labels.set(name, el);
 		}
-		const placed: Point[] = [];
-		const positions = new Map<string, Point>();
-		for (const [name, el] of this.labels) {
-			const center = centers.get(name)!;
-			const x = Math.clamp(Math.round(center.x), Math.min(90, width / 2), Math.max(width - 90, width / 2));
-			// Prefer a spot just above the papers. Stack overlapping topics vertically.
-			let y = Math.clamp(Math.round(center.y) - 28, 18, Math.max(18, height - 18));
-			const occupied = (v: number) => placed.some(p => Math.abs(p.x - x) < 180 && Math.abs(p.y - v) < 36);
-			if (occupied(y)) {
-				for (let delta = 36; delta < height; delta += 36) {
-					if (y + delta <= height - 18 && !occupied(y + delta)) { y += delta; break; }
-					if (y - delta >= 18 && !occupied(y - delta)) { y -= delta; break; }
+		const positions = new Map<string, Placement>();
+		if (centers.size && viewport) {
+			this.layout.reset(this.renderer.nodes, viewport, width, height, this.renderer.nodeScale);
+			for (const [name, el] of this.labels) {
+				const pos = this.layout.place(centers.get(name)!, el.offsetWidth, el.offsetHeight, this.positions.get(name));
+				positions.set(name, pos);
+			}
+			for (const [name, pos] of positions) {
+				const el = this.labels.get(name)!;
+				const last = this.positions.get(name);
+				if (last?.crowded !== pos.crowded) el.toggleClass('is-crowded', pos.crowded);
+				if (last?.x !== pos.x || last.y !== pos.y) {
+					el.setCssProps({ '--cluster-x': pos.x + 'px', '--cluster-y': pos.y + 'px' });
 				}
 			}
-			placed.push({ x, y });
-			positions.set(name, { x, y });
-			el.setCssProps({ '--cluster-x': x + 'px', '--cluster-y': y + 'px' });
 		}
-		this.lines.draw(this.config, this.labels, positions, this.groups, this.index.relations, this.renderer.viewport);
+		this.positions = positions;
+		this.lines.draw(this.config, this.labels, positions, this.visible.linked, this.relations, viewport, this.visible.colors, this.renderer.nodeScale ?? 1);
 	}
 }
 
@@ -148,8 +187,8 @@ export function registerClusters(plugin: Papedian, show: (modal: TopicModal) => 
 				layer?.remove();
 				layer = new Labels(renderer, plugin.clusters);
 				layers.set(view, layer);
+				layer.start(plugin.app);
 			}
-			layer.draw(plugin.app);
 		}
 		for (const [view, layer] of layers) {
 			if (visible.has(view)) continue;
@@ -161,17 +200,17 @@ export function registerClusters(plugin: Papedian, show: (modal: TopicModal) => 
 		if (timer !== undefined || !active) return;
 		timer = window.setInterval(() => {
 			try { update(); } catch (error) { stop(); new Notice('クラスタ名の表示を停止しました。' + String(error)); }
-		}, 100);
+		}, 300);
 	};
 	plugin.refreshClusters = () => {
 		stop();
 		if (plugin.settings.showClusters) start();
 	};
 	plugin.register(() => { active = false; stop(); delete plugin.refreshClusters; });
-	plugin.addCommand({ id: 'manage-graph-clusters', name: '【グラフの表示】クラスタの階層・タグ・接続線を管理する',
+	plugin.addMenuCommand({ id: 'manage-graph-clusters', name: '【グラフの表示】クラスタの階層・タグ・接続線を管理する',
 		callback: () => show(new TopicModal(plugin)) });
 	if (plugin.settings.showClusters) start();
-	plugin.addCommand({
+	plugin.addMenuCommand({
 		id: 'toggle-graph-clusters',
 		name: '【グラフの表示】タグからクラスタ名を表示・非表示にする',
 		callback: async () => {

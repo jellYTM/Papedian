@@ -837,7 +837,7 @@ test('native graph history captures stable changes, excludes temporary highlight
 	const options = { search: 'first', colorGroups: [], scale: 2 };
 	const view = { getViewType: () => 'graph', dataEngine: { getOptions: () => options } };
 	const plugin = { settings: {}, app: { workspace: { getActiveViewOfType: () => view } },
-		addCommand() {}, registerInterval() {}, async saveSettings() {} };
+		addMenuCommand() {}, registerInterval() {}, async saveSettings() {} };
 	registerGraphLibrary(plugin, () => {});
 	tick();
 	tick();
@@ -877,7 +877,7 @@ test('named graph settings survive reload and restore the previous filter, color
 	let saved;
 	const plugin = {
 		app: { workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [{ view }], revealLeaf() {} } },
-		settings: { yearGroups: [group] }, addCommand(c) { commands.set(c.id, c.callback); }, registerInterval() {},
+		settings: { yearGroups: [group] }, addMenuCommand(c) { commands.set(c.id, c.callback); }, registerInterval() {},
 		async saveSettings() { saved = structuredClone(this.settings); },
 	};
 	registerGraphLibrary(plugin, value => { modal = value; });
@@ -1131,4 +1131,265 @@ test('graph files migrate legacy snapshots once, preserve simultaneous saves and
 	assert.equal((await b.read('presets')).length, 2);
 	assert.equal(files.get('papedian-graph.json'), legacy);
 	assert.ok([...files.keys()].slice(1).every(path => /^\.custom\/papedian-graph\/\w+\/\d{13}-[a-f0-9]{32}\.json$/.test(path)));
+});
+
+test('tag picker counts each meta once, excluding references and folding case', () => {
+	const { vaultTags } = load(new URL('../src/graph/tag-picker.ts', import.meta.url));
+	const { app, note } = citationVault();
+	note('01_meta/A.md', {});
+	note('99_refs/(ref)B.md', {});
+	note('Daily.md', {});
+	const tags = {
+		'01_meta/A.md': ['#Sleep', '#sleep', '#クラゲ'],
+		'99_refs/(ref)B.md': ['#sleep'],
+		'Daily.md': ['#sleep', '#実験'],
+	};
+	app.metadataCache.getFileCache = file => tags[file.path];
+	api.getAllTags = cache => cache;
+	try {
+		assert.deepEqual(vaultTags(app), [{ tag: 'Sleep', count: 1 }, { tag: 'クラゲ', count: 1 }, { tag: '実験', count: 0 }]);
+	} finally { delete api.getAllTags; }
+});
+
+test('adding selected tags respects existing topics, parent choice and aliases without modifying the original', () => {
+	const { addTagTopics } = load(new URL('../src/graph/tag-picker.ts', import.meta.url));
+	const { checkedConfig, defaultClusters, resolveTopics, topicIndex } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const original = [
+		{ id: 'p', name: '行動', parents: [], tags: [], checked: true },
+		{ id: 's', name: '睡眠', parents: ['p'], tags: ['sleep'], checked: true },
+	];
+	const topics = addTagTopics(original, ['Sleep', '睡眠', '遊泳', 'cluster/遊泳', '観察/潜水'], 'p');
+	assert.equal(topics.length, 4);
+	assert.deepEqual(original[1].tags, ['sleep']);
+	assert.deepEqual(topics[1].tags, ['sleep', '睡眠']);
+	assert.equal(topics[1].id, 's');
+	assert.deepEqual(topics[2].tags, ['遊泳', 'cluster/遊泳']);
+	assert.deepEqual(topics[2].parents, ['p']);
+	assert.equal(topics[3].name, '観察/潜水');
+	const c = checkedConfig({ ...defaultClusters(), topics });
+	assert.deepEqual(resolveTopics(['#睡眠', '#遊泳'], topicIndex(c, 0)), ['行動']);
+	assert.deepEqual(resolveTopics(['#睡眠', '#遊泳'], topicIndex(c, 1)), ['睡眠', '遊泳']);
+	assert.deepEqual(addTagTopics(topics, ['遊泳', '睡眠'], ''), topics);
+});
+
+test('labels avoid unrelated graph nodes and earlier labels and retain a stable offset while panning', () => {
+	const { LabelLayout } = load(new URL('../src/graph/label-layout.ts', import.meta.url));
+	const layout = new LabelLayout();
+	const view = { left: 0, top: 0, right: 800, bottom: 600 };
+	const center = { x: 400, y: 300 };
+	const obstacle = { x: 400, y: 268 };
+	layout.reset([center, obstacle], view, 800, 600);
+	const a = layout.place(center, 96, 32);
+	assert.equal(a.crowded, false);
+	for (const p of [center, obstacle]) {
+		assert.ok(Math.abs(a.x - p.x) > 48 + 8 || Math.abs(a.y - p.y) > 16 + 8);
+	}
+	const b = layout.place(center, 96, 32);
+	assert.equal(b.crowded, false);
+	assert.ok(Math.abs(a.x - b.x) >= 96 || Math.abs(a.y - b.y) >= 32);
+	layout.reset([center, obstacle], { ...view, left: 8, right: 808 }, 800, 600);
+	const moved = layout.place({ x: 392, y: 300 }, 96, 32, a);
+	assert.equal(moved.x, a.x - 8);
+	assert.equal(moved.y, a.y);
+});
+
+test('crowded labels stay inside the viewport and report when dots cannot be avoided', () => {
+	const { LabelLayout } = load(new URL('../src/graph/label-layout.ts', import.meta.url));
+	const layout = new LabelLayout();
+	const view = { left: 0, top: 0, right: 100, bottom: 50 };
+	const dot = { x: 50, y: 25, getSize: () => 60 };
+	layout.reset([dot], view, 100, 50);
+	const a = layout.place(dot, 80, 32);
+	assert.equal(a.crowded, true);
+	assert.ok(a.x >= 40 && a.x <= 60 && a.y >= 16 && a.y <= 34);
+	layout.reset([], view, 100, 50);
+	assert.equal(layout.place(dot, 80, 32, a).crowded, false);
+});
+
+test('three cluster modes keep tag hierarchy and normalize old snapshots without editing them', () => {
+	const { defaultClusters, checkedConfig, topicIndex } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const { paperLabels } = load(new URL('../src/graph/cluster-source.ts', import.meta.url));
+	const c = defaultClusters();
+	const index = topicIndex(c, 0);
+	const paper = { Author: ['Ito', 'Abe', 'Ito'], method: 'Video' };
+	const labels = source => paperLabels(source, ['#睡眠', '#cluster/行動'], paper, index);
+	assert.deepEqual(labels('mixed'), ['#行動', '#睡眠', 'Ito', 'Abe']);
+	assert.deepEqual(labels('author'), ['Ito', 'Abe']);
+	assert.deepEqual(labels('topics'), ['行動', '睡眠']);
+	const old = { ...c, source: 'hybrid', authorZoom: 2 };
+	assert.deepEqual(checkedConfig(old), c);
+	assert.equal(old.authorZoom, 2);
+	assert.equal(checkedConfig({ ...c, source: 'property', property: 'method' }).source, 'mixed');
+	assert.equal(checkedConfig({ ...c, source: 'property', property: 'author' }).source, 'author');
+	assert.equal(checkedConfig({ ...c, source: 'property', property: 'tags' }).source, 'topics');
+	assert.throws(() => checkedConfig({ ...c, source: 'unknown' }));
+});
+
+test('node colors use the label palette, split coauthors and leave the native graph untouched', () => {
+	const { members, clusterColor, paintNodes } = load(new URL('../src/graph/cluster-source.ts', import.meta.url));
+	const { defaultClusters, topicIndex } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const { app, note } = citationVault();
+	note('01_meta/A.md', {});
+	app.metadataCache.getFileCache = () => ({ frontmatter: { author: ['Abe', 'Ito'] } });
+	const node = { id: '01_meta/A.md', x: 25, y: 30, getSize: () => 10 };
+	const c = defaultClusters();
+	const index = topicIndex(c, -1);
+	const { VisibleGroups } = load(new URL('../src/graph/visible-groups.ts', import.meta.url));
+	const visible = new VisibleGroups();
+	const { groups } = members(app, [node], index, 'author');
+	const view = { top: 0, left: 0, bottom: 50, right: 100 };
+	visible.reset(groups, 1);
+	visible.update(view, 8, 1, true);
+	const { colors } = visible;
+	assert.deepEqual(colors.get(node), [clusterColor('Abe'), clusterColor('Ito')]);
+	const arcs = [];
+	const ctx = { canvas: { width: 200, height: 100 }, beginPath() {}, moveTo() {}, fill() {},
+		arc(...args) { arcs.push(args); } };
+	paintNodes(ctx, colors, { top: 0, left: 0, bottom: 50, right: 100 }, 0.5);
+	assert.equal(arcs.length, 2);
+	assert.deepEqual(arcs[0].slice(0, 3), [50, 60, 9]);
+	assert.equal(arcs[0][4] - arcs[0][3], Math.PI);
+	assert.equal(arcs[0][4], arcs[1][3]);
+	visible.reset(groups, 1);
+	visible.update(view, 8, 1, false);
+	assert.equal(visible.colors.size, 0);
+	assert.deepEqual(Object.keys(node), ['id', 'x', 'y', 'getSize']);
+});
+
+test('viewport ranking combines tags and authors, drops singletons and recolors after a pan', () => {
+	const { VisibleGroups } = load(new URL('../src/graph/visible-groups.ts', import.meta.url));
+	const { clusterColor } = load(new URL('../src/graph/cluster-source.ts', import.meta.url));
+	const nodes = [0, 1, 2, 3, 11, 12, 13, 14, 15].map(x => ({ x, y: 0 }));
+	const visible = new VisibleGroups();
+	visible.reset(new Map([
+		['Ito', [nodes[0], ...nodes.slice(4)]],
+		['#睡眠', nodes.slice(0, 4)],
+		['Abe', nodes.slice(0, 3)],
+		['#行動', nodes.slice(0, 2)],
+	]), 2);
+	const view = { left: 0, right: 9, top: -1, bottom: 1 };
+	visible.update(view, 2, 2, true);
+	assert.deepEqual([...visible.counts], [['#睡眠', 4], ['Abe', 3]]);
+	assert.deepEqual(visible.colors.get(nodes[0]), [clusterColor('#睡眠'), clusterColor('Abe')]);
+	visible.update({ ...view, left: 10, right: 20 }, 2, 2, true);
+	assert.deepEqual([...visible.counts], [['Ito', 5]]);
+	visible.update({ ...view, left: 14.5, right: 20 }, 2, 2, true);
+	assert.equal(visible.colors.size, 0);
+	assert.equal(visible.groups.size, 0);
+	visible.update(view, 2, 2, true);
+	assert.deepEqual([...visible.counts], [['#睡眠', 4], ['Abe', 3]]);
+	nodes[0].x = NaN;
+	visible.update(view, 2, 2, true);
+	assert.equal(visible.counts.get('#睡眠'), 3);
+});
+
+test('mixed groups roll up tags before counting papers, including shared parents and disabled branches', () => {
+	const { members, minimumPapers } = load(new URL('../src/graph/cluster-source.ts', import.meta.url));
+	const { defaultClusters, checkedConfig, topicIndex } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const topic = (id, parents = [], tags = [], checked = true) => ({ id, name: id, parents, tags, checked });
+	const c = checkedConfig({ ...defaultClusters(), topics: [
+		topic('生物種'), topic('クラゲ', ['生物種'], ['ミズクラゲ', 'アカクラゲ']),
+		topic('対象外', [], ['無視'], false),
+	] });
+	const { app, note } = citationVault();
+	note('01_meta/A.md', {});
+	note('99_refs/B.md', {});
+	app.metadataCache.getFileCache = () => ({ frontmatter: { author: ['Ito', 'ito', 'Abe'] } });
+	api.getAllTags = () => ['#アカクラゲ', '#ミズクラゲ', '#無視', '#睡眠', '#睡眠'];
+	const nodes = [{ id: '01_meta/A.md' }, { id: '99_refs/B.md' }, { id: '01_meta/A.md' }];
+	try {
+		const { groups: wide, refs } = members(app, nodes, topicIndex(c, 0), 'mixed');
+		assert.equal(refs.get('#生物種').length, 1);
+		assert.equal(wide.get('#生物種').length, 1);
+		assert.equal(wide.get('#睡眠').length, 1);
+		assert.equal(wide.get('Ito').length, 1);
+		assert.ok(!wide.has('#無視') && !wide.has('#ミズクラゲ'));
+		const { groups: detail } = members(app, nodes, topicIndex(c, 1), 'mixed');
+		assert.equal(detail.get('#クラゲ').length, 1);
+		assert.ok(!detail.has('#生物種'));
+	} finally { delete api.getAllTags; }
+	assert.equal(minimumPapers(c), 2);
+	assert.throws(() => checkedConfig({ ...c, labelLimit: 0 }), /表示上限/);
+	assert.throws(() => checkedConfig({ ...c, minPapers: -1 }), /最少論文数/);
+});
+
+test('visible label cutoffs retain tied labels, and reset clears stale overlays', () => {
+	const { VisibleGroups } = load(new URL('../src/graph/visible-groups.ts', import.meta.url));
+	const visible = new VisibleGroups();
+	const a = { x: 0, y: 0 }, b = { x: 2, y: 0 };
+	visible.reset(new Map([['B', [b]], ['A', [a]]]), 1);
+	const view = { left: 1, right: 3, top: -1, bottom: 1 };
+	visible.update(view, 1, 1, true);
+	visible.update({ ...view, left: -1 }, 1, 1, true);
+	assert.deepEqual([...visible.groups.keys()], ['B']);
+	visible.update({ ...view, left: -1, right: 1 }, 1, 1, true);
+	assert.deepEqual([...visible.groups.keys()], ['A']);
+	visible.reset(new Map(), 1);
+	visible.update(view, 1, 1, true);
+	assert.equal(visible.counts.size + visible.colors.size + visible.groups.size, 0);
+});
+
+test('refs follow colors and lines without affecting rank, thresholds, spelling or label centers', () => {
+	const { members, clusterColor } = load(new URL('../src/graph/cluster-source.ts', import.meta.url));
+	const { VisibleGroups } = load(new URL('../src/graph/visible-groups.ts', import.meta.url));
+	const { clusterCenters } = load(new URL('../src/graph/clusters.ts', import.meta.url));
+	const { defaultClusters, topicIndex } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const { app, note } = citationVault();
+	const paths = ['99_refs/(ref)C.md', '03_refs/(ref)D.md', '01_meta/A.md', '99_refs/(meta)B.md'];
+	const nodes = paths.map((id, i) => {
+		note(id, {});
+		return { id, x: [90, 80, 10, 30][i], y: 20 };
+	});
+	app.metadataCache.getFileCache = file => ({ frontmatter: { author: [
+		['ito', 'Solo', 'RefOnly'], ['Solo'], ['Ito', 'Solo'], ['Ito'],
+	][paths.indexOf(file.path)] }, tags: ['#睡眠'] });
+	api.getAllTags = cache => cache.tags;
+	try {
+		const { groups, refs } = members(app, nodes, topicIndex(defaultClusters(), 0), 'mixed');
+		assert.ok(!groups.has('RefOnly') && !groups.has('ito'));
+		const visible = new VisibleGroups();
+		visible.reset(groups, 2, refs);
+		const view = { left: 0, right: 100, top: 0, bottom: 100 };
+		visible.update(view, 8, 2, true);
+		assert.deepEqual([...visible.counts], [['#睡眠', 2], ['Ito', 2]]);
+		assert.deepEqual(clusterCenters(visible.groups, view, 100, 100).get('Ito'), { x: 20, y: 20 });
+		assert.deepEqual(visible.colors.get(nodes[0]), [clusterColor('#睡眠'), clusterColor('Ito')]);
+		assert.deepEqual(visible.linked.get('Ito'), [nodes[2], nodes[3], nodes[0]]);
+		visible.update({ ...view, left: 25 }, 8, 2, true);
+		assert.equal(visible.groups.size + visible.colors.size + visible.linked.size, 0);
+	} finally { delete api.getAllTags; }
+});
+
+test('topic names match tags implicitly at the selected level, even without manual tag aliases', () => {
+	const { defaultClusters, topicIndex, resolveTopics } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const { paperLabels } = load(new URL('../src/graph/cluster-source.ts', import.meta.url));
+	const c = defaultClusters();
+	c.topics = [
+		{ id: 'p', name: '生物種', parents: [], tags: [], checked: true },
+		{ id: 'j', name: 'Jellyfish', parents: ['p'], tags: [], checked: true },
+	];
+	assert.deepEqual(resolveTopics(['#jellyfish'], topicIndex(c, 0)), ['生物種']);
+	assert.deepEqual(resolveTopics(['#JELLYFISH'], topicIndex(c, 1)), ['Jellyfish']);
+	assert.deepEqual(paperLabels('mixed', ['#jellyfish'], {}, topicIndex(c, 1)), ['#Jellyfish']);
+	c.topics[0].checked = false;
+	assert.deepEqual(paperLabels('mixed', ['#jellyfish'], {}, topicIndex(c, 1)), []);
+	assert.deepEqual(c.topics[1].tags, []);
+});
+
+test('tag picker defaults to tag text and combines English aliases under a Japanese label', () => {
+	const { addTagTopics } = load(new URL('../src/graph/tag-picker.ts', import.meta.url));
+	const { defaultClusters, topicIndex, resolveTopics } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	assert.equal(addTagTopics([], ['jellyfish'], '')[0].name, 'jellyfish');
+	const display = new Map([['jellyfish', 'クラゲ'], ['medusa', 'クラゲ']]);
+	const topics = addTagTopics([], ['jellyfish', 'medusa'], '', display);
+	assert.equal(topics.length, 1);
+	assert.deepEqual(topics[0].tags, ['jellyfish', 'medusa']);
+	const c = { ...defaultClusters(), topics };
+	const index = topicIndex(c, 0);
+	for (const tag of ['#Jellyfish', '#medusa', '#クラゲ']) assert.deepEqual(resolveTopics([tag], index), ['クラゲ']);
+	assert.deepEqual(resolveTopics(['#jellyfish', '#クラゲ', '#medusa'], index), ['クラゲ']);
+	topics[0].name = '海月';
+	const renamed = topicIndex(c, 0);
+	assert.deepEqual(resolveTopics(['#クラゲ'], renamed), []);
+	assert.deepEqual(resolveTopics(['#jellyfish', '#海月'], renamed), ['海月']);
 });

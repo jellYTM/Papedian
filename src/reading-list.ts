@@ -1,4 +1,5 @@
-import { debounce, ItemView, Notice, Plugin, requireApiVersion, Setting, TFile, WorkspaceLeaf } from 'obsidian';
+import type Papedian from './main';
+import { debounce, ItemView, Notice, requireApiVersion, Setting, TFile, WorkspaceLeaf } from 'obsidian';
 import { readingState } from './graph/status-colors';
 import { graphPapers } from './graph/year-colors';
 import { PagedList } from './paged-list';
@@ -53,9 +54,9 @@ class ReadingList extends ItemView {
 	}
 }
 
-export function registerReadingList(plugin: Plugin) {
+export function registerReadingList(plugin: Papedian) {
 	plugin.registerView(viewType, leaf => new ReadingList(leaf));
-	plugin.addCommand({
+	plugin.addMenuCommand({
 		id: 'show-reading-list', name: '【読書状況の確認】未読・読書中・既読の一覧を開く',
 		callback: async () => {
 			const workspace = plugin.app.workspace;

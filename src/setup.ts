@@ -1,4 +1,5 @@
-import { Notice, Plugin, TFile, TFolder, Vault } from 'obsidian';
+import type Papedian from './main';
+import { Notice, TFile, TFolder, Vault } from 'obsidian';
 import { ASSETS, INBOX, META, META_TEMPLATE, TEMPLATE, TEMPLATES, TRANSLATION } from './import-paper';
 import { REF_DIRECTORY } from './metadata/note';
 
@@ -58,11 +59,11 @@ export async function setupVault(vault: Vault, active = () => true) {
 	return created;
 }
 
-export function registerSetup(plugin: Plugin) {
+export function registerSetup(plugin: Papedian) {
 	let running = false;
 	let active = true;
 	plugin.register(() => { active = false; });
-	plugin.addCommand({
+	plugin.addMenuCommand({
 		id: 'setup-vault',
 		name: '【初期設定】論文用フォルダとテンプレートを作る',
 		callback: async () => {

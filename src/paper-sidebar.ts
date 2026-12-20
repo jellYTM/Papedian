@@ -1,4 +1,5 @@
-import { App, debounce, ItemView, Notice, Plugin, requireApiVersion, TFile, TFolder, WorkspaceLeaf } from 'obsidian';
+import type Papedian from './main';
+import { App, debounce, ItemView, Notice, requireApiVersion, TFile, TFolder, WorkspaceLeaf } from 'obsidian';
 import { ASSETS, META, TEMPLATE } from './import-paper';
 import { isMetaNote, REF_DIRECTORY } from './metadata/note';
 
@@ -131,10 +132,10 @@ class PaperSidebar extends ItemView {
 	}
 }
 
-export function registerPaperSidebar(plugin: Plugin) {
+export function registerPaperSidebar(plugin: Papedian) {
 	plugin.registerView(viewType, leaf => new PaperSidebar(leaf));
 	const { workspace } = plugin.app;
-	plugin.addCommand({
+	plugin.addMenuCommand({
 		id: 'show-paper-files',
 		name: '【関連ファイルの表示】この論文の資料とリンク先を左に開く',
 		callback: async () => {

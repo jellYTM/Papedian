@@ -130,11 +130,11 @@ class GraphLibrary extends Modal {
 
 export function registerGraphLibrary(plugin: Papedian, show: (modal: Modal) => void) {
 	registerSharedGraph(plugin, current => beforeGraphChange(plugin, current), current => snapshot(plugin, current), entry => restoreClusters(plugin, entry));
-	plugin.addCommand({ id: 'graph-settings-history', name: '【グラフ設定の管理】名前を付けて保存・履歴から復元する',
+	plugin.addMenuCommand({ id: 'graph-settings-history', name: '【グラフ設定の管理】名前を付けて保存・履歴から復元する',
 		callback: () => show(new GraphLibrary(plugin)) });
-	plugin.addCommand({ id: 'highlight-graph-file', name: '【グラフの検索】ファイルを選んでハイライトする',
+	plugin.addMenuCommand({ id: 'highlight-graph-file', name: '【グラフの検索】ファイルを選んでハイライトする',
 		callback: () => show(new HighlightPicker(plugin.app, plugin)) });
-	plugin.addCommand({ id: 'clear-graph-highlight', name: '【グラフの検索】ハイライトを解除する',
+	plugin.addMenuCommand({ id: 'clear-graph-highlight', name: '【グラフの検索】ハイライトを解除する',
 		callback: async () => {
 			try {
 				if (!plugin.settings.graphHighlight) { new Notice('ハイライトはありません。'); return; }

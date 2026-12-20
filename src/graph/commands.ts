@@ -26,17 +26,17 @@ export function registerGraphCommands(plugin: Papedian, show: (modal: Modal) => 
 			await plugin.saveSettings();
 		} finally { applying = false; }
 	};
-	plugin.addCommand({
+	plugin.addMenuCommand({
 		id: 'color-graph-by-author',
 		name: '【グラフの色分け】著者ごとに色を指定する',
 		callback: () => show(new AuthorColorModal(app, apply)),
 	});
-	plugin.addCommand({
+	plugin.addMenuCommand({
 		id: 'color-graph-by-year',
 		name: '【グラフの色分け】出版年をグラデーションで示す',
 		callback: () => show(new YearColorModal(app, plugin.settings.yearRange, (groups, range) => apply(groups, range))),
 	});
-	plugin.addCommand({
+	plugin.addMenuCommand({
 		id: 'color-graph-by-status',
 		name: '【グラフの色分け】所蔵状況と既読・未読を区別する',
 		callback: () => show(new StatusColorModal(app, apply)),

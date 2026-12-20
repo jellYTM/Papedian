@@ -29,10 +29,10 @@ export default class Papedian extends Plugin {
 
 	private readonly menuCommands: Command[] = [];
 
-	override addCommand(command: Command) {
+	addMenuCommand(command: Command) {
 		// Keep the original label before Obsidian adds the plugin prefix.
 		this.menuCommands.push({ ...command });
-		return super.addCommand(command);
+		if (this.settings.individualCommands === true) this.addCommand(command);
 	}
 
 	async onload() {
@@ -82,14 +82,14 @@ export default class Papedian extends Plugin {
 			modal?.close();
 		});
 
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'make-new-directory',
 			name: '【論文の追加】原本から論文ノートを作る',
 			callback: () => new InboxPicker(this.app, importer, note => {
 				if (enabled()) showMetadata(note);
 			}).open(),
 		});
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'attach-unowned-paper',
 			name: '【論文の追加】未所蔵ノートに原本を取り込む',
 			checkCallback: checking => {
@@ -102,7 +102,7 @@ export default class Papedian extends Plugin {
 			},
 		});
 
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'fetch-paper-metadata',
 			name: '【書誌情報の登録】DOI から書誌情報と参考文献を取得する',
 			checkCallback: checking => {
@@ -113,14 +113,14 @@ export default class Papedian extends Plugin {
 			},
 		});
 
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'batch-complete-papers',
 			name: '【補完・修復】書誌情報・参考文献・リンクを一括補完する',
 			callback: () => {
 				show(new BatchMetadataModal(this.app, enabled, lookupCited));
 			},
 		});
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'import-paper-references',
 			name: '【補完・修復】この論文の参考文献を追加する',
 			checkCallback: checking => {
@@ -130,7 +130,7 @@ export default class Papedian extends Plugin {
 				return true;
 			},
 		});
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'repair-paper-links',
 			name: '【補完・修復】原本と翻訳へのリンクを補う',
 			checkCallback: checking => {
@@ -140,7 +140,7 @@ export default class Papedian extends Plugin {
 				return true;
 			},
 		});
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'materialize-cited-papers',
 			name: '【補完・修復】引用先ノートを作成・更新する',
 			callback: async () => {
@@ -156,17 +156,17 @@ export default class Papedian extends Plugin {
 				} catch (error) { new Notice(String(error)); }
 			},
 		});
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'match-citations-without-doi',
 			name: '【補完・修復】DOI のない引用をタイトルで照合する',
 			callback: () => show(new MatchModal(this.app)),
 		});
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'audit-citation-links',
 			name: '【補完・修復】グラフの引用リンクを確認・修正する',
 			callback: () => show(new CitationAuditModal(this.app)),
 		});
-		this.addCommand({
+		this.addMenuCommand({
 			id: 'cleanup-retired-refs',
 			name: '【補完・修復】孤立した引用ノートを確認・整理する',
 			callback: () => show(new CleanupModal(this.app)),
@@ -177,7 +177,7 @@ export default class Papedian extends Plugin {
 		registerGraphCommands(this, show);
 
 		const openMenu = () => show(new CommandMenu(this.app, this.menuCommands));
-		super.addCommand({ id: 'open-grouped-menu', name: '【一覧】ジャンル別にコマンドを開く', callback: openMenu });
+		this.addCommand({ id: 'open-grouped-menu', name: '【一覧】ジャンル別にコマンドを開く', callback: openMenu });
 		this.addRibbonIcon('list', 'Papedian のコマンド一覧', openMenu);
 	}
 

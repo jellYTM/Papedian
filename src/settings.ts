@@ -7,6 +7,7 @@ import type { YearGroup, YearRange } from './graph/year-colors';
 
 export interface PapedianSettings {
 	crossrefEnabled: boolean;
+	individualCommands?: boolean;
 	showClusters?: boolean;
 	clusterOverride?: import('./graph/topics').ClusterConfig;
 	lookupCited?: boolean;
@@ -33,6 +34,13 @@ export class PapedianSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 
 		containerEl.empty();
+
+		new Setting(containerEl).setName('標準パレットにも個別コマンドを登録')
+			.setDesc('個別のホットキーを使う場合にオンにします。変更はプラグインの再読み込み後に反映されます。')
+			.addToggle(toggle => toggle.setValue(this.plugin.settings.individualCommands === true).onChange(async value => {
+				this.plugin.settings.individualCommands = value;
+				await this.plugin.saveSettings();
+			}));
 
 		new Setting(containerEl)
 			.setName('Crossref から書誌情報を取得')

@@ -65,7 +65,14 @@ await plugin.onload();
 assert.equal(plugin.settings.crossrefEnabled, false);
 assert.ok(!plugin.settings.lookupCited);
 commands.get('open-grouped-menu').callback();
-assert.ok(commands.has('setup-vault'));
+assert.deepEqual([...commands.keys()], ['open-grouped-menu']);
+assert.ok(actions.includes('論文用フォルダとテンプレートを作る'));
 assert.ok(headings.includes('論文の追加') && headings.includes('グラフの色分け'));
-assert.equal(actions.length, commands.size - 1);
+commands.clear();
+const withShortcuts = new module.exports.default();
+withShortcuts.loadData = () => ({ individualCommands: true });
+await withShortcuts.onload();
+assert.ok(commands.has('setup-vault') && commands.has('manage-graph-clusters'));
+assert.deepEqual(actions.toSorted(), [...commands.values()].filter(c => c.id !== 'open-grouped-menu')
+	.map(c => c.name.replace(/^【[^】]+】/, '')).sort());
 console.log(`Papedian ${version} loaded with ${actions.length} actions in ${headings.length} groups.`);

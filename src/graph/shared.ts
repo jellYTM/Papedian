@@ -6,7 +6,7 @@ import { graphOptions } from './year-colors';
 
 export function registerSharedGraph(plugin: Papedian, beforeChange: (options: Record<string, unknown>) => void,
 	snapshot: (options: Record<string, unknown>) => GraphSnapshot, restore: (entry: GraphSnapshot) => void) {
-	for (const save of [true, false]) plugin.addCommand({
+	for (const save of [true, false]) plugin.addMenuCommand({
 		id: save ? 'save-shared-graph' : 'load-shared-graph',
 		name: save ? '【グラフ設定の共有】現在の設定をファイルに書き出す' : '【グラフ設定の共有】ファイルから設定を読み込む',
 		callback: async () => {
