@@ -99,3 +99,4 @@
 	background: var(--papedian-cluster-color);
 	border-radius: 50%;
 }
+.papedian-tag-text { width: 100%; font-family: var(--font-monospace); tab-size: 2; }

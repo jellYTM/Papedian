@@ -1393,3 +1393,14 @@ test('tag picker defaults to tag text and combines English aliases under a Japan
 	assert.deepEqual(resolveTopics(['#クラゲ'], renamed), []);
 	assert.deepEqual(resolveTopics(['#jellyfish', '#海月'], renamed), ['海月']);
 });
+
+test('tag text round trips multiple parents, disabled labels and aliases and rejects invalid indentation', () => {
+	const { parseTagText, tagText } = load(new URL('../src/graph/tag-text.ts', import.meta.url));
+	const topics = parseTagText('行動\n  #睡眠\n    REM\n高次機能\n  睡眠', []);
+	topics[1].checked = false;
+	topics[1].tags.push('sleep');
+	assert.deepEqual(parseTagText(tagText(topics), topics), topics);
+	assert.equal(topics[1].parents.length, 2);
+	assert.throws(() => parseTagText('行動\n    睡眠', []), /2 行目/);
+	assert.throws(() => parseTagText('A\n  B\n    C\n      B', []), /循環/);
+});

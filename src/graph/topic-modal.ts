@@ -1,6 +1,7 @@
 import { Modal, Notice, Setting } from 'obsidian';
 import type Papedian from '../main';
 import { checkedConfig, ClusterConfig, defaultClusters, tagKey, Topic, uid } from './topics';
+import { parseTagText, tagText } from './tag-text';
 import { sourceControls } from './source-controls';
 import { pickTagTopics, vaultTags } from './tag-picker';
 
@@ -88,6 +89,21 @@ export class TopicModal extends Modal {
 				});
 			}));
 		new Setting(el).setName('分類とタグ').setDesc('複数の親は編集で指定。ドラッグで親を変更できます。')
+			.addButton(b => b.setButtonText('テキストで編集').onClick(() => {
+				el.empty();
+				this.titleEl.setText('タグの階層を編集');
+				el.createEl('p', { text: '1行に1タグ。半角スペース2個で1階層下げます。複数の親を持つタグはそれぞれの下に書きます。消した行は階層から外れます。表示名の変更には一覧の「編集」を使ってください。' });
+				const area = el.createEl('textarea', { cls: 'papedian-tag-text', attr: { rows: '15', placeholder: '行動\n  睡眠\n  遊泳', 'aria-label': 'タグの階層' } });
+				area.value = tagText(c.topics);
+				new Setting(el).addButton(btn => btn.setButtonText('キャンセル').onClick(() => this.render()))
+					.addButton(btn => btn.setButtonText('一覧で確認').setCta().onClick(() => {
+						try {
+							c.topics = parseTagText(area.value, c.topics);
+							this.collapsed.clear();
+							this.render();
+						} catch (error) { new Notice(String(error)); }
+					}));
+			}))
 			.addButton(b => b.setButtonText('追加').onClick(() => this.edit()));
 		const tree = el.createDiv({ cls: 'papedian-topic-tree' });
 		const seen = new Set<string>();
