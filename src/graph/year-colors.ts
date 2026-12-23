@@ -100,7 +100,7 @@ export async function graphOptions(app: App) {
 	if (typeof engine?.getOptions !== 'function' || typeof engine.setOptions !== 'function' || typeof view.onOptionsChange !== 'function') {
 		throw new Error('このバージョンの標準グラフの色設定を取得できません。');
 	}
-	return { current: engine.getOptions(), apply(options: Record<string, unknown>) {
+	return { view, current: engine.getOptions(), apply(options: Record<string, unknown>) {
 		engine.setOptions(options);
 		view.onOptionsChange?.();
 	} };
@@ -110,7 +110,7 @@ export async function applyGroups(app: App, previous: YearGroup[], next: YearGro
 	return setGroups(await graphOptions(app), previous, next);
 }
 
-export function setGroups(graph: Awaited<ReturnType<typeof graphOptions>>, previous: YearGroup[], next: YearGroup[]) {
+export function setGroups(graph: Pick<Awaited<ReturnType<typeof graphOptions>>, 'current' | 'apply'>, previous: YearGroup[], next: YearGroup[]) {
 	const current = graph.current.colorGroups;
 	if (!Array.isArray(current) || !current.every(group => typeof group?.query === 'string' && typeof group.color?.rgb === 'number')) {
 		throw new Error('標準グラフのグループ設定を読み取れません。');

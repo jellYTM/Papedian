@@ -37,15 +37,25 @@ function singleDoi(text: string) {
 	return ids.length === 1 ? ids[0] : undefined;
 }
 
-export function pastedCitations(input: string): Citation[] {
-	return input.split(/\r?\n/).flatMap((line, index) => {
+/** Accept title/DOI pairs, legacy numbered rows, or a citation without a DOI. */
+export function pastedCitations(input: string, offset = 0): Citation[] {
+	const refs: Citation[] = [];
+	for (const [i, line] of input.split(/\r?\n/).entries()) {
 		const raw = line.trim();
-		if (!raw) return [];
-		const columns = raw.match(/^\s*\[?(\d+)\]?\s*[|｜]\s*(.*?)\s*[|｜]\s*(.*?)\s*$/u);
-		const numbered = raw.match(/^(?:\[(\d+)\]|(\d+)[.)、])\s*(.+)$/u);
-		const number = columns?.[1] ?? numbered?.[1] ?? numbered?.[2] ?? String(index + 1);
-		const text = columns?.[2] || numbered?.[3] || raw;
-		const doi = normalizeDoi(columns?.[3]) ?? singleDoi(text);
-		return [{ number, text: clean(text), doi }];
-	});
+		if (!raw) continue;
+		const columns = raw.split(/[|｜\t]/).map(part => part.trim());
+		let number = String(offset + refs.length + 1);
+		if (columns.length === 3 && /^\[?\d+\]?$/.test(columns[0]!)) {
+			number = columns.shift()!.replace(/\D/g, '');
+		}
+		const numbered = columns.length === 1 && raw.match(/^(?:\[(\d+)\]|(\d+)[.)、])\s*(.+)$/u);
+		if (numbered) number = numbered[1] ?? numbered[2]!;
+		const text = clean(numbered ? numbered[3] : columns[0]);
+		const doi = columns[1] ? normalizeDoi(columns[1]) : singleDoi(text);
+		if (!text || columns.length > 2 || (columns[1] && !doi)) {
+			throw new Error(`${i + 1} 行目の論文名と DOI を確認してください。`);
+		}
+		refs.push({ number, text, doi });
+	}
+	return refs;
 }

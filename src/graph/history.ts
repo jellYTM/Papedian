@@ -3,7 +3,7 @@ import type Papedian from '../main';
 import { graphOptions, GraphView, YearGroup, YearRange } from './year-colors';
 import { sharedOptions } from './options';
 import { HighlightPicker, withoutHighlight } from './highlight';
-import { registerSharedGraph } from './shared';
+import { sharedControls } from './shared';
 
 export interface GraphSnapshot {
 	name?: string;
@@ -25,14 +25,15 @@ export function remember(history: GraphSnapshot[], entry: GraphSnapshot) {
 	return true;
 }
 
-function snapshot(plugin: Papedian, current: Record<string, unknown>): GraphSnapshot {
+function snapshot(plugin: Papedian, current: Record<string, unknown>, view?: GraphView): GraphSnapshot {
 	const settings = plugin.settings;
-	const options = sharedOptions(withoutHighlight(current, settings.graphHighlight));
+	const temporary = view && plugin.graphSearch?.view === view ? plugin.graphSearch.highlight : settings.graphHighlight;
+	const options = sharedOptions(withoutHighlight(current, temporary));
 	return { time: Date.now(), options, clusters: plugin.clusters, showClusters: !!settings.showClusters, generated: (settings.yearGroups ?? []).map(group => ({ query: group.query, color: { ...group.color } })), range: settings.yearRange };
 }
 
-function capture(plugin: Papedian, current: Record<string, unknown>) {
-	const entry = snapshot(plugin, current);
+function capture(plugin: Papedian, current: Record<string, unknown>, view?: GraphView) {
+	const entry = snapshot(plugin, current, view);
 	if (!remember(plugin.settings.graphHistory ??= [], entry)) return;
 	if (plugin.graphFiles) void plugin.graphFiles.save('history', entry).catch(error => {
 		const history = plugin.settings.graphHistory;
@@ -43,8 +44,8 @@ function capture(plugin: Papedian, current: Record<string, unknown>) {
 	else void plugin.saveSettings().catch(error => new Notice(String(error)));
 }
 
-export function beforeGraphChange(plugin: Papedian, current: Record<string, unknown>) {
-	capture(plugin, current);
+export function beforeGraphChange(plugin: Papedian, current: Record<string, unknown>, view?: GraphView) {
+	capture(plugin, current, view);
 	const base = withoutHighlight(current, plugin.settings.graphHighlight);
 	delete plugin.settings.graphHighlight;
 	return base;
@@ -63,10 +64,10 @@ class GraphLibrary extends Modal {
 	constructor(private plugin: Papedian) { super(plugin.app); }
 
 	async onOpen() {
-		this.titleEl.setText('標準グラフの設定と履歴');
+		this.titleEl.setText('グラフ設定の保存・履歴表示');
 		try {
 			const graph = await graphOptions(this.app);
-			const entry = snapshot(this.plugin, graph.current);
+			const entry = snapshot(this.plugin, graph.current, graph.view);
 			const files = this.plugin.graphFiles;
 			const presets = files ? await files.read('presets') : this.plugin.settings.graphPresets ??= [];
 			const history = files ? await files.read('history') : this.plugin.settings.graphHistory ?? [];
@@ -84,9 +85,24 @@ class GraphLibrary extends Modal {
 						new Notice('設定を保存しました。');
 					} catch (error) { new Notice(String(error)); }
 				}));
+			if (files) sharedControls(this.contentEl, files, entry, preset => this.restore(preset));
 			this.list('保存した設定（新しい順）', presets, true);
 			this.list('自動保存履歴', history, false);
 		} catch (error) { this.contentEl.setText(String(error)); }
+	}
+
+	private async restore(entry: GraphSnapshot) {
+		if (this.closed) return;
+		const graph = await graphOptions(this.app);
+		if (this.closed) return;
+		const restored = sharedOptions(entry.options);
+		beforeGraphChange(this.plugin, graph.current, graph.view);
+		graph.apply(restored);
+		this.plugin.settings.yearGroups = entry.generated;
+		this.plugin.settings.yearRange = entry.range;
+		restoreClusters(this.plugin, entry);
+		await this.plugin.saveSettings();
+		this.close();
 	}
 
 	private list(title: string, entries: GraphSnapshot[], named: boolean) {
@@ -101,15 +117,7 @@ class GraphLibrary extends Modal {
 				.setDesc((named ? date + ' · ' : '') + search + ' · 色グループ ' + count + ' 件')
 				.addButton(b => b.setButtonText('呼び出す').onClick(async () => {
 					try {
-						const graph = await graphOptions(this.app);
-						const restored = sharedOptions(entry.options);
-						beforeGraphChange(this.plugin, graph.current);
-						graph.apply(restored);
-						this.plugin.settings.yearGroups = entry.generated;
-						this.plugin.settings.yearRange = entry.range;
-						restoreClusters(this.plugin, entry);
-						await this.plugin.saveSettings();
-						this.close();
+						await this.restore(entry);
 					} catch (error) { new Notice(String(error)); }
 				}));
 			if (named) row.addButton(b => b.setButtonText('削除').onClick(async () => {
@@ -129,22 +137,10 @@ class GraphLibrary extends Modal {
 }
 
 export function registerGraphLibrary(plugin: Papedian, show: (modal: Modal) => void) {
-	registerSharedGraph(plugin, current => beforeGraphChange(plugin, current), current => snapshot(plugin, current), entry => restoreClusters(plugin, entry));
-	plugin.addMenuCommand({ id: 'graph-settings-history', name: '【グラフ設定の管理】名前を付けて保存・履歴から復元する',
+	plugin.addMenuCommand({ id: 'graph-settings-history', name: '【グラフ設定の管理】グラフ設定の保存・履歴表示',
 		callback: () => show(new GraphLibrary(plugin)) });
-	plugin.addMenuCommand({ id: 'highlight-graph-file', name: '【グラフの検索】ファイルを選んでハイライトする',
+	plugin.addMenuCommand({ id: 'highlight-graph-file', name: '【グラフの検索】グラフ内でファイルを検索',
 		callback: () => show(new HighlightPicker(plugin.app, plugin)) });
-	plugin.addMenuCommand({ id: 'clear-graph-highlight', name: '【グラフの検索】ハイライトを解除する',
-		callback: async () => {
-			try {
-				if (!plugin.settings.graphHighlight) { new Notice('ハイライトはありません。'); return; }
-				const graph = await graphOptions(plugin.app);
-				graph.apply(withoutHighlight(graph.current, plugin.settings.graphHighlight));
-				delete plugin.settings.graphHighlight;
-				await plugin.saveSettings();
-			} catch (error) { new Notice(String(error)); }
-		} });
-
 	// Observe the active native view without opening a graph or writing graph.json.
 	let previous = '';
 
@@ -155,10 +151,18 @@ export function registerGraphLibrary(plugin: Papedian, show: (modal: Modal) => v
 		if (typeof engine?.getOptions !== 'function') return;
 		try {
 			const current = engine.getOptions();
-			const entry = snapshot(plugin, current);
+			// Remove a persistent highlight left by a previous version once the graph is ready.
+			if (plugin.settings.graphHighlight && !plugin.graphSearch?.highlight && typeof engine.setOptions === 'function') {
+				engine.setOptions(withoutHighlight(current, plugin.settings.graphHighlight));
+				(view as GraphView).onOptionsChange?.();
+				delete plugin.settings.graphHighlight;
+				void plugin.saveSettings().catch(error => new Notice(String(error)));
+				return;
+			}
+			const entry = snapshot(plugin, current, view as GraphView);
 			const signature = JSON.stringify([entry.options, entry.generated, entry.clusters, entry.showClusters, entry.range]);
 			if (signature !== previous) { previous = signature; return; }
-			capture(plugin, current);
+			capture(plugin, current, view as GraphView);
 		} catch { /* A newly opened graph may still be initializing. */ }
 	}, 1000));
 }

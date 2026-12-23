@@ -1,12 +1,13 @@
-import { Modal, Notice, Setting } from 'obsidian';
+import { WorkForm } from '../work-form';
+import { Notice, Setting } from 'obsidian';
 import { PagedList } from '../paged-list';
 import { retiredRefs, RetiredRef, trashRetiredRefs } from './cleanup';
 
-export class CleanupModal extends Modal {
+export class CleanupModal extends WorkForm {
 	private closed = false;
 
 	async onOpen() {
-		this.titleEl.setText('孤立した引用ノートを確認・整理');
+		this.titleEl.setText('孤立した(ref)ファイルを確認・整理');
 		this.contentEl.setText('引用元とメモを確認しています…');
 		try {
 			const rows = await retiredRefs(this.app, undefined, () => !this.closed);
@@ -36,5 +37,5 @@ export class CleanupModal extends Modal {
 		} catch (error) { if (!this.closed) this.contentEl.setText(String(error)); }
 	}
 
-	onClose() { this.closed = true; this.contentEl.empty(); }
+	onClose() { this.closed = true; this.contentEl?.empty(); }
 }

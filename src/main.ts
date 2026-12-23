@@ -1,4 +1,6 @@
+import { WorkTabs } from './work-tabs';
 import { Command, Modal, Notice, Plugin, TFile } from 'obsidian';
+import { GraphSearch } from './graph/highlight';
 import { GraphFiles } from './graph/files';
 import { checkedConfig, defaultClusters } from './graph/topics';
 import { CommandMenu } from './command-menu';
@@ -6,7 +8,6 @@ import { BatchMetadataModal } from './metadata/batch';
 import { registerReadingList } from './reading-list';
 import { registerPaperSidebar } from './paper-sidebar';
 import { registerGraphCommands } from './graph/commands';
-import { MaterializeModal, materializeWithProgress, pendingReferences } from './references/materialize';
 import { PaperImporter } from './import-paper';
 import { registerSetup } from './setup';
 import { InboxPicker } from './inbox-picker';
@@ -18,12 +19,15 @@ import { CleanupModal } from './references/cleanup-modal';
 import { CitationAuditModal } from './references/audit-modal';
 import { ReferenceModal } from './references/modal';
 import { registerReferenceResolution } from './references/unresolved';
-import { existingMeta, matchHolding } from './references/holding';
+import { matchHolding } from './references/holding';
 import { repairPaperLinks } from './repair-paper-links';
 
 export default class Papedian extends Plugin {
 	settings!: PapedianSettings;
+	work!: WorkTabs;
+	applyReadingListSetting!: () => void;
 	graphFiles?: GraphFiles;
+	graphSearch!: GraphSearch;
 	clusters = defaultClusters();
 	refreshClusters?: () => void;
 
@@ -37,6 +41,7 @@ export default class Papedian extends Plugin {
 
 	async onload() {
 		this.menuCommands.length = 0;
+		this.work = new WorkTabs(this);
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<PapedianSettings>);
 		if (this.app.vault?.adapter) {
 			const files = new GraphFiles(this.app.vault);
@@ -65,9 +70,9 @@ export default class Papedian extends Plugin {
 			modal = next;
 			next.open();
 		};
-		const showReferences = (note: TFile, record?: { doi: string; references: unknown }) => {
+		const showReferences = (note: TFile, record: { doi: string; references: unknown }) => {
 			if (!active) return;
-			show(new ReferenceModal(this.app, note, enabled, record, lookupCited));
+			void this.work.open('references:' + note.path, '参考文献・' + note.basename, () => new ReferenceModal(this.app, note, record, lookupCited));
 		};
 		const showMetadata = (note: TFile) => {
 			if (!active) return;
@@ -75,7 +80,7 @@ export default class Papedian extends Plugin {
 				new Notice('Papedian の設定で Crossref への照会を有効にしてください。');
 				return;
 			}
-			show(new MetadataModal(this.app, note, enabled, (file, doi, references) => showReferences(file, { doi, references })));
+			void this.work.open('metadata:' + note.path, '書誌情報・' + note.basename, () => new MetadataModal(this.app, note, enabled, (file, doi, references) => showReferences(file, { doi, references })));
 		};
 		this.register(() => {
 			active = false;
@@ -84,27 +89,14 @@ export default class Papedian extends Plugin {
 
 		this.addMenuCommand({
 			id: 'make-new-directory',
-			name: '【論文の追加】原本から論文ノートを作る',
+			name: '【論文の追加】00_inboxの論文のPDFを取り入れる',
 			callback: () => new InboxPicker(this.app, importer, note => {
 				if (enabled()) showMetadata(note);
-			}).open(),
+			}, this.app.workspace.getActiveFile()).open(),
 		});
-		this.addMenuCommand({
-			id: 'attach-unowned-paper',
-			name: '【論文の追加】未所蔵ノートに原本を取り込む',
-			checkCallback: checking => {
-				const note = this.app.workspace.getActiveFile();
-				if (!isMetaNote(note) || this.app.metadataCache.getFileCache(note)?.frontmatter?.status !== '未所蔵') return false;
-				if (!checking) new InboxPicker(this.app, importer, () => {
-					if (enabled()) showMetadata(note);
-				}, existingMeta(this.app, note)).open();
-				return true;
-			},
-		});
-
 		this.addMenuCommand({
 			id: 'fetch-paper-metadata',
-			name: '【書誌情報の登録】DOI から書誌情報と参考文献を取得する',
+			name: '【書誌情報の登録】DOI から書誌情報と参考文献を取得',
 			checkCallback: checking => {
 				const note = this.app.workspace.getActiveFile();
 				if (!isMetaNote(note)) return false;
@@ -113,26 +105,21 @@ export default class Papedian extends Plugin {
 			},
 		});
 
+		this.applyReadingListSetting = registerReadingList(this);
+		registerPaperSidebar(this);
+		this.graphSearch = new GraphSearch(this);
+		registerGraphCommands(this, show);
+
 		this.addMenuCommand({
 			id: 'batch-complete-papers',
-			name: '【補完・修復】書誌情報・参考文献・リンクを一括補完する',
+			name: '【補完・修復】すべてのファイルの書誌情報・参考文献・PDFと翻訳へのリンクを一括補完',
 			callback: () => {
-				show(new BatchMetadataModal(this.app, enabled, lookupCited));
-			},
-		});
-		this.addMenuCommand({
-			id: 'import-paper-references',
-			name: '【補完・修復】この論文の参考文献を追加する',
-			checkCallback: checking => {
-				const note = this.app.workspace.getActiveFile();
-				if (!isMetaNote(note)) return false;
-				if (!checking) showReferences(note);
-				return true;
+				void this.work.open('batch', '一括補完', () => new BatchMetadataModal(this.app, enabled, lookupCited));
 			},
 		});
 		this.addMenuCommand({
 			id: 'repair-paper-links',
-			name: '【補完・修復】原本と翻訳へのリンクを補う',
+			name: '【補完・修復】(meta)ファイルに、PDFと(translate)ファイルへのリンクを補完',
 			checkCallback: checking => {
 				const note = this.app.workspace.getActiveFile();
 				if (!isMetaNote(note)) return false;
@@ -141,43 +128,34 @@ export default class Papedian extends Plugin {
 			},
 		});
 		this.addMenuCommand({
-			id: 'materialize-cited-papers',
-			name: '【補完・修復】引用先ノートを作成・更新する',
-			callback: async () => {
-				const run = () => materializeWithProgress(this.app, lookupCited, () => active);
-				try {
-					const pending = await pendingReferences(this.app);
-					if (!active) return;
-					if (!pending.rows) {
-						await run();
-						return;
-					}
-					show(new MaterializeModal(this.app, pending, lookupCited(), run));
-				} catch (error) { new Notice(String(error)); }
+			id: 'import-paper-references',
+			name: '【補完・修復】この論文の参考文献を手動で追加',
+			checkCallback: checking => {
+				const note = this.app.workspace.getActiveFile();
+				if (!isMetaNote(note)) return false;
+				if (!checking) void this.work.open('manual-references:' + note.path, '参考文献の手動追加・' + note.basename,
+					() => new ReferenceModal(this.app, note, undefined, lookupCited));
+				return true;
 			},
 		});
 		this.addMenuCommand({
 			id: 'match-citations-without-doi',
 			name: '【補完・修復】DOI のない引用をタイトルで照合する',
-			callback: () => show(new MatchModal(this.app)),
+			callback: () => this.work.open('match', '引用の照合', () => new MatchModal(this.app)),
 		});
 		this.addMenuCommand({
 			id: 'audit-citation-links',
-			name: '【補完・修復】グラフの引用リンクを確認・修正する',
-			callback: () => show(new CitationAuditModal(this.app)),
+			name: '【補完・修復】参考文献の内部リンクを確認・修正',
+			callback: () => this.work.open('audit', '引用リンクの修復', () => new CitationAuditModal(this.app)),
 		});
 		this.addMenuCommand({
 			id: 'cleanup-retired-refs',
-			name: '【補完・修復】孤立した引用ノートを確認・整理する',
-			callback: () => show(new CleanupModal(this.app)),
+			name: '【補完・修復】孤立した(ref)ファイルを確認・整理',
+			callback: () => this.work.open('cleanup', '引用ノートの整理', () => new CleanupModal(this.app)),
 		});
 
-		registerReadingList(this);
-		registerPaperSidebar(this);
-		registerGraphCommands(this, show);
-
 		const openMenu = () => show(new CommandMenu(this.app, this.menuCommands));
-		this.addCommand({ id: 'open-grouped-menu', name: '【一覧】ジャンル別にコマンドを開く', callback: openMenu });
+		this.addCommand({ id: 'open-grouped-menu', name: '【一覧】コマンド一覧を開く', callback: openMenu });
 		this.addRibbonIcon('list', 'Papedian のコマンド一覧', openMenu);
 	}
 

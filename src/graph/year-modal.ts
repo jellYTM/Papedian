@@ -1,7 +1,8 @@
-import { App, Modal, Notice, Setting, TextComponent } from 'obsidian';
+import { WorkForm } from '../work-form';
+import { App, Notice, Setting, TextComponent } from 'obsidian';
 import { paperYears, YearGroup, yearPalette, YearRange } from './year-colors';
 
-export class YearColorModal extends Modal {
+export class YearColorModal extends WorkForm {
 	constructor(app: App, private initial: YearRange | undefined,
 		private apply: (groups: YearGroup[], range: YearRange) => Promise<void>) { super(app); }
 
@@ -55,5 +56,5 @@ export class YearColorModal extends Modal {
 			}));
 	}
 
-	onClose() { this.contentEl.empty(); }
+	onClose() { this.contentEl?.empty(); }
 }

@@ -1,16 +1,14 @@
 import { processCitations } from './cleanup';
-import { App, Notice, requireApiVersion, stringifyYaml, TFile } from 'obsidian';
-import { isMetaNote, readNoteProperties, storedDoi, REF_DIRECTORY } from '../metadata/note';
+import { App, Notice, requireApiVersion, TFile } from 'obsidian';
+import { isMetaNote, readNoteProperties, storedDoi } from '../metadata/note';
 import { Citation, citationKey } from './citation';
 import { addReferenceLines, hasReferences, ReferenceLine } from './section';
 import { ReferenceLibrary, stopNotice } from './library';
 import { mapReferenceSection, mapRefRows, moveRefLink, refKey, rekeyRefLine } from './ref-paths';
 import { fileVersion, metaKeys, metaTargets, referenceLink } from './targets';
-import { createReference } from './create';
-import { storageStem } from '../paper-files';
 
 export async function saveReferences(app: App, note: TFile, doi: string | undefined, refs: Iterable<Citation>,
-	targets?: Map<string, TFile | 'create'>, batch?: { library: ReferenceLibrary; active: () => boolean }, online = () => false) {
+	targets?: Map<string, TFile>, batch?: { library: ReferenceLibrary; active: () => boolean }, online = () => false, active = () => true) {
 	const { vault } = app;
 	if (!requireApiVersion('1.5.7')) throw new Error('Obsidian の更新が必要です。');
 	const check = (content: string) => {
@@ -35,7 +33,7 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 	const selected: { file: TFile; check: (props: Record<string, unknown>) => boolean; unchanged: () => boolean }[] = [];
 	const rows: ReferenceLine[] = [];
 	const physical = new Map<string, string>();
-	const library = batch?.library ?? new ReferenceLibrary(app, online);
+	const library = batch?.library ?? new ReferenceLibrary(app, online, active);
 	if (!batch) await library.load();
 	const failures = library.failures;
 	const stopped = library.stopped;
@@ -54,22 +52,15 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 			if (!compatible(readNoteProperties(await vault.read(choice)))) throw new Error('選択したノートの DOI が引用と異なります：' + choice.path);
 			selected.push({ file: choice, check: compatible, unchanged: fileVersion(app, choice) });
 			link = referenceLink(choice, note);
-		} else if (choice === 'create' || known.has(key)) {
-			const matches = known.get(key) ?? [];
-			let file = matches[0];
-			if (!file) {
-				const safe = storageStem(ref.title || ref.text || ref.doi || '', vault.adapter);
-				const base = REF_DIRECTORY + '/(meta)' + safe;
-				const yaml = stringifyYaml({ title: ref.title || '', ...(ref.author && { author: [ref.author] }), ...(ref.year && { year: ref.year }), Doi: ref.doi || '', status: '未所蔵', citation: ref.text });
-				file = await createReference(app, base, key, '---\n' + yaml.trimEnd() + '\n---\n\n# Links\n- Source: [[]]\n- Translation: [[]]\n\n# Notes\n');
-				known.set(key, [file]);
-			}
-			if (matches.length <= 1 && file !== note) {
+		} else if (known.has(key)) {
+			const matches = known.get(key)!;
+			const file = matches[0];
+			if (matches.length === 1 && file && file !== note) {
 				selected.push({ file, check: props => metaKeys(props).includes(key), unchanged: fileVersion(app, file) });
 				link = referenceLink(file, note);
 			}
 		}
-		if (batch && !batch.active()) return false;
+		if (!active() || (batch && !batch.active())) return false;
 		if (link) rows.push({ ref, link });
 		else {
 			const file = await library.get(ref);
@@ -91,7 +82,7 @@ export async function saveReferences(app: App, note: TFile, doi: string | undefi
 	await processCitations(app, note, content => {
 		check(content);
 		if (selected.some(target => !target.unchanged())) throw new Error('引用先が変更されました。再試行してください。');
-		if (batch && (!batch.active() || hasReferences(content))) return content;
+		if (!active() || (batch && (!batch.active() || hasReferences(content)))) return content;
 		// Bring older rows to the current key first so that re-imported
 		// citations are recognised instead of being added a second time.
 		const migrated = mapRefRows(content, (line, old) => {

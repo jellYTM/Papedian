@@ -1,7 +1,6 @@
 import { App, normalizePath, requireApiVersion, TFile } from 'obsidian';
 import { readNoteProperties, REF_DIRECTORY, storedDoi } from '../metadata/note';
 import { refKey } from './ref-paths';
-import { metaKeys } from './targets';
 
 function collision(error: unknown) {
 	return error instanceof Error && /already exists?|\bEEXIST\b/i.test(error.message);
@@ -43,9 +42,7 @@ export async function createReference(app: App, base: string, key: string, conte
 		const existing = await vault.cachedRead(file);
 		try {
 			const props = readNoteProperties(existing);
-			if (base.startsWith(REF_DIRECTORY + '/(meta)')) {
-				if (metaKeys(props).includes(key)) return file;
-			} else if (typeof props.papedian_key === 'string' && refKey(props.papedian_key) === key &&
+			if (typeof props.papedian_key === 'string' && refKey(props.papedian_key) === key &&
 				(key.startsWith('text:') ? !storedDoi(props) : storedDoi(props) === key)) return file;
 		} catch { /* Leave an unrelated or malformed note alone. */ }
 	}

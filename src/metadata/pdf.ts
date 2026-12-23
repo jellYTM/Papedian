@@ -48,8 +48,12 @@ export function sourcePdf(app: App, note: TFile, content: string): TFile | undef
 }
 
 export async function pdfDois(app: App, file: TFile, identifiersOnly = false): Promise<string[]> {
+	return extractPdfDois(await app.vault.readBinary(file), identifiersOnly);
+}
+
+export async function extractPdfDois(data: ArrayBuffer, identifiersOnly = false): Promise<string[]> {
 	const lib = await loadPdfJs() as PdfLibrary;
-	const task = lib.getDocument({ data: new Uint8Array(await app.vault.readBinary(file)), isEvalSupported: false });
+	const task = lib.getDocument({ data: new Uint8Array(data), isEvalSupported: false });
 	try {
 		const pdf = await task.promise;
 		const ids = new Set<string>();

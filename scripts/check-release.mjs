@@ -38,6 +38,7 @@ class Modal {
 }
 class Plugin {
 	app = {
+		vault: { getAbstractFileByPath: () => null },
 		workspace: { onLayoutReady() {}, getActiveFile: () => null },
 		metadataCache: { on() {} },
 	};
@@ -54,7 +55,7 @@ class Plugin {
 	addRibbonIcon() {}
 	addSettingTab() {}
 }
-const api = { Plugin, Modal, ItemView: class {}, FuzzySuggestModal: class {}, PluginSettingTab: class {} };
+const api = { Plugin, Modal, TFile: class {}, TFolder: class {}, ItemView: class {}, FuzzySuggestModal: class {}, PluginSettingTab: class {} };
 const module = { exports: {} };
 compileFunction(bundle, ['module', 'exports', 'require', 'window'])(module, module.exports, name => {
 	assert.equal(name, 'obsidian');
@@ -64,15 +65,31 @@ const plugin = new module.exports.default();
 await plugin.onload();
 assert.equal(plugin.settings.crossrefEnabled, false);
 assert.ok(!plugin.settings.lookupCited);
+assert.equal(plugin.settings.keepReadingListOpen, true);
 commands.get('open-grouped-menu').callback();
 assert.deepEqual([...commands.keys()], ['open-grouped-menu']);
-assert.ok(actions.includes('論文用フォルダとテンプレートを作る'));
+assert.ok(actions.includes('保管庫にPapedianを設定'));
+assert.equal(headings.at(-1), '補完・修復');
 assert.ok(headings.includes('論文の追加') && headings.includes('グラフの色分け'));
 commands.clear();
 const withShortcuts = new module.exports.default();
 withShortcuts.loadData = () => ({ individualCommands: true });
 await withShortcuts.onload();
+for (const removed of ['attach-unowned-paper', 'download-paper-doi', 'download-reference-pdf', 'import-zotero-rdf',
+	'show-reading-list', 'materialize-cited-papers', 'save-shared-graph', 'load-shared-graph', 'clear-graph-highlight']) {
+	assert.ok(!commands.has(removed), removed);
+}
+assert.ok(commands.has('import-paper-references'));
+assert.equal(commands.get('import-paper-references').checkCallback(true), false);
+const rows = read('docs/command-names.md').split('\n').filter(line => /^\| \d+ /.test(line))
+	.map(line => line.split('|').map(cell => cell.trim()));
+assert.deepEqual(rows.map(row => row[2].replace(/^【[^】]+】/, '')).slice(1), actions);
+assert.equal(rows.length, commands.size);
+for (const row of rows) assert.equal(commands.get(row[4].slice(1, -1))?.name, row[2]);
 assert.ok(commands.has('setup-vault') && commands.has('manage-graph-clusters'));
+assert.equal(commands.get('setup-vault').checkCallback(true), true);
+withShortcuts.app.vault.getAbstractFileByPath = path => path.endsWith('.md') ? new api.TFile() : new api.TFolder();
+assert.equal(commands.get('setup-vault').checkCallback(true), false);
 assert.deepEqual(actions.toSorted(), [...commands.values()].filter(c => c.id !== 'open-grouped-menu')
 	.map(c => c.name.replace(/^【[^】]+】/, '')).sort());
 console.log(`Papedian ${version} loaded with ${actions.length} actions in ${headings.length} groups.`);

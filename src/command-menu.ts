@@ -49,8 +49,8 @@ export class CommandMenu extends Modal {
 				for (const { command, label, enabled } of entries) {
 					const button = section.createEl('button', { text: label });
 					button.disabled = !enabled;
-					if (!enabled) button.createEl('small', { text: command.id === 'attach-unowned-paper'
-						? '未所蔵のメタノートで利用可' : 'メタノートで利用可' });
+					if (!enabled && command.id === 'setup-vault') button.createEl('small', { text: '設定済み・実行中' });
+					else if (!enabled) button.createEl('small', { text: 'メタノートで利用可' });
 					button.onclick = () => {
 						this.close();
 						void runCommand(command).then(ran => {

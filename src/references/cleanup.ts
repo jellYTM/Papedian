@@ -1,5 +1,6 @@
 import { App, requireApiVersion, TFile } from 'obsidian';
 import { isMetaNote, readNoteProperties, REF_DIRECTORY, storedDoi } from '../metadata/note';
+import { normalizeDoi } from '../metadata/doi';
 import { citationKey } from './citation';
 import { mapReferenceSection, mapRefRows, referenceWrites, refKey } from './ref-paths';
 import { fileVersion, metaKeys, metaTargets } from './targets';
@@ -61,7 +62,8 @@ async function protectedRefs(app: App) {
 			paths.add(match[1]!.replace(/\.md$/i, '') + '.md');
 		}
 	}
-	return (file: TFile, key: string) => paths.has(file.path) || paths.has(file.name) || keys.has(key);
+	return (file: TFile, key: string, replacement?: TFile) => paths.has(file.path) || paths.has(file.name) ||
+		(keys.has(key) && !(replacement?.path.startsWith('99_refs/(ref)') && paths.has(replacement.path)));
 }
 
 export async function retiredRefs(app: App, pending?: Map<string, { key: string; confirmed?: Confirmation }>, active = () => true) {
@@ -76,7 +78,7 @@ export async function retiredRefs(app: App, pending?: Map<string, { key: string;
 		const content = await app.vault.read(file);
 		let key: string | undefined;
 		try { key = emptyReference(content); } catch { continue; }
-		if (!key || protectedRef(file, key) || (pending && pending.get(file.path)?.key !== key)) continue;
+		if (!key || protectedRef(file, key, pending?.get(file.path)?.confirmed?.target) || (pending && pending.get(file.path)?.key !== key)) continue;
 		const matches = targets.get(key);
 		const confirmed = pending?.get(file.path)?.confirmed;
 		const target = confirmed?.target ?? matches?.[0];
@@ -102,7 +104,7 @@ export async function trashRetiredRefs(app: App, rows: RetiredRef[], active: () 
 			if (!active()) break;
 			const matches = targets.get(key);
 			if (!unchanged() || (confirmed && !confirmed.unchanged())) continue;
-			if (protectedRef(file, key)) continue;
+			if (protectedRef(file, key, confirmed?.target)) continue;
 			if (target) {
 				if (!confirmed && (matches?.length !== 1 || matches[0] !== target)) continue;
 				const props = readNoteProperties(await app.vault.read(target));
@@ -156,6 +158,49 @@ export async function processCitations(app: App, source: TFile, change: (content
 		const queued = waiting.get(app) ?? new Map<string, QueuedRef>();
 		for (const [path, key] of moved) queued.set(path, { key });
 		waiting.set(app, queued);
+	}
+}
+
+// Recover promotions missed across restarts or title changes. The cache only nominates
+// candidates. Re-read both files and check backlinks again before trashing.
+export async function discoverPromotions(app: App, active: () => boolean) {
+	const incoming = incomingLinks(app);
+	const metas = new Set<string>();
+	const live = new Map<string, TFile>();
+	const refs = new Map<TFile, string>();
+	for (const file of app.vault.getMarkdownFiles()) {
+		const props = app.metadataCache.getFileCache(file)?.frontmatter;
+		if (!props) continue;
+		let doi: string | undefined;
+		try { doi = storedDoi(props); } catch { continue; }
+		if (!doi) continue;
+		const meta: boolean = isMetaNote(file);
+		if (meta) metas.add(doi);
+		else if (file.path.startsWith('99_refs/(ref)') && normalizeDoi(props.papedian_key) === doi) {
+			if (incoming.has(file.path)) live.set(doi, file);
+			else refs.set(file, doi);
+		}
+	}
+	const queued = waiting.get(app) ?? new Map<string, QueuedRef>();
+	waiting.set(app, queued);
+	for (const [file, key] of refs) {
+		if (!active()) return;
+		if (queued.has(file.path) || (!metas.has(key) && !live.has(key))) continue;
+		try {
+			if (emptyReference(await app.vault.cachedRead(file)) !== key) continue;
+		} catch { continue; }
+		if (metas.has(key)) queued.set(file.path, { key });
+		else {
+			const target = live.get(key);
+			if (!target) continue;
+			const current = fileVersion(app, target);
+			try {
+				const props = readNoteProperties(await app.vault.read(target));
+				if (current() && storedDoi(props) === key && normalizeDoi(props.papedian_key) === key) {
+					queueConfirmedRef(app, file, key, target);
+				}
+			} catch { continue; }
+		}
 	}
 }
 

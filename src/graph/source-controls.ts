@@ -23,6 +23,6 @@ export function sourceControls(el: HTMLElement, c: ClusterConfig, render: () => 
 			t.setValue(String(minimumPapers(c))).onChange(v => { c.minPapers = Number(v); });
 		});
 	new Setting(el).setName('分類ごとにノードを色分け')
-		.setDesc('同じ著者やタグを持つ引用先ノートにも色を付けます。複数の分類は扇形に塗り分けます。')
+		.setDesc('出版年・著者・所蔵状況の色分けと併用すると、クラスタ色は外周に表示します。引用先ノートも対象です。')
 		.addToggle(t => t.setValue(!!c.colorNodes).onChange(value => { c.colorNodes = value; }));
 }

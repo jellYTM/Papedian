@@ -43,7 +43,7 @@ export function fieldIsEmpty(properties: Properties, field: string) {
 	return Object.entries(properties).every(([key, value]) => key.toLowerCase() !== field.toLowerCase() || empty(value));
 }
 
-export function missingProperties(properties: Properties, work: PaperMetadata): Properties {
+export function missingProperties(properties: Properties, work: PaperMetadata | Properties): Properties {
 	const updates: Properties = {};
 	for (const [field, value] of Object.entries(work)) {
 		if (empty(value)) continue;

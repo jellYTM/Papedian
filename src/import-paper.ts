@@ -87,19 +87,19 @@ export class PaperImporter {
 
 	constructor(private readonly app: App, private readonly match?: (file: TFile) => Promise<ExistingMeta | undefined>) {}
 
-	async run(file: TFile, target?: ExistingMeta): Promise<TFile> {
+	async run(file: TFile, target?: ExistingMeta, prepare?: (content: string) => string): Promise<TFile> {
 		const basename = storageStem(file.basename, this.app.vault.adapter);
 		const key = basename.toLowerCase();
 		if (this.active.has(key)) throw new Error('同じ保存先への取り込みが進行中です。');
 		this.active.add(key);
 		try {
-			return await this.importFile(file, basename, target ?? await this.match?.(file));
+			return await this.importFile(file, basename, target ?? (prepare ? undefined : await this.match?.(file)), prepare);
 		} finally {
 			this.active.delete(key);
 		}
 	}
 
-	private async importFile(file: TFile, basename: string, target?: ExistingMeta) {
+	private async importFile(file: TFile, basename: string, target?: ExistingMeta, prepare?: (content: string) => string) {
 		const { vault, fileManager } = this.app;
 		const sourcePath = file.path;
 		requireSource(vault, file, sourcePath);
@@ -147,7 +147,7 @@ export class PaperImporter {
 				const templateText = await vault.read(metaTemplate);
 				const content = fillPaperLinks(templateText, meta, paper, translationPath, name === file.name ? undefined : file.name);
 				await requireUnused(vault, meta);
-				created.push(record(await vault.create(meta, content)));
+				created.push(record(await vault.create(meta, prepare ? prepare(content) : content)));
 			}
 			const metaNote = target?.file ?? vault.getAbstractFileByPath(meta);
 			if (!(metaNote instanceof TFile)) throw new Error(`メタノートを確認できません：${meta}`);

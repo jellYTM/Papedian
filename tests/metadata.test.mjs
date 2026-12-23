@@ -18,7 +18,7 @@ function loadMetadata(obsidian) {
 		const exports = {};
 		modules.set(name, exports);
 		compileFunction(outputText, ['exports', 'require'])(exports,
-			id => id === 'obsidian' ? obsidian : load(id.slice(2)));
+			id => id === 'obsidian' ? obsidian : load(id.startsWith('../') ? id : id.slice(2)));
 		return exports;
 	}
 	return load;
@@ -102,6 +102,8 @@ function fixture(properties, candidates = [doi]) {
 	};
 	const load = loadMetadata(obsidian);
 	const modal = new (load('modal').MetadataModal)(app, note, () => true);
+	modal.titleEl = element();
+	modal.contentEl = element();
 	return { app, obsidian, load, modal, requests, pages, buttons, inputs, notice, destroyed: () => destroyed };
 }
 
@@ -185,6 +187,7 @@ test('prefer the Source link over a PDF inferred from the meta note name', () =>
 test('disabled lookup, missing record and conflicting metadata never write a note', async () => {
 	const { obsidian, load, app, requests } = fixture({ Doi: doi });
 	const modal = new (load('modal').MetadataModal)(app, note, () => false);
+	modal.contentEl = modal.titleEl = { setText() {} };
 	await modal.onOpen();
 	assert.equal(requests.length, 0);
 	const { lookupWork, parseWork } = load('crossref');

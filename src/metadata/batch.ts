@@ -1,4 +1,5 @@
-import { App, Modal, Notice, requireApiVersion, Setting, TFile } from 'obsidian';
+import { WorkForm } from '../work-form';
+import { App, Notice, requireApiVersion, Setting, TFile } from 'obsidian';
 import { Citation, crossrefCitations } from '../references/citation';
 import { ReferenceLibrary } from '../references/library';
 import { planRefMove, RefMove, relocateRefs } from '../references/relocate';
@@ -53,7 +54,7 @@ export async function previewPaper(app: App, row: BatchRow, doi: string, enabled
 	return result;
 }
 
-export class BatchMetadataModal extends Modal {
+export class BatchMetadataModal extends WorkForm {
 	private closed = false;
 	private rows: BatchRow[] = [];
 	private problems: string[] = [];
@@ -62,12 +63,12 @@ export class BatchMetadataModal extends Modal {
 
 	constructor(app: App, private enabled: () => boolean, private lookupCited = () => false) { super(app); }
 
-	onClose() { this.closed = true; this.contentEl.empty(); }
+	onClose() { this.closed = true; this.contentEl?.empty(); }
 
 	async onOpen() {
-		this.titleEl.setText('論文情報・参考文献・リンクを一括補完');
-		if (!requireApiVersion('1.5.7') || !this.enabled()) {
-			this.contentEl.setText('Obsidian 1.5.7 以降で Papedian の Crossref 設定を有効にしてください。');
+		this.titleEl.setText('すべてのファイルの書誌情報・参考文献・PDFと翻訳へのリンクを一括補完');
+		if (!requireApiVersion('1.5.7')) {
+			this.contentEl.setText('Obsidian 1.5.7 以降が必要です。');
 			return;
 		}
 		const files = this.app.vault.getMarkdownFiles().filter(file => file.path.startsWith(OLD_REF_DIRECTORY + '/') || isMetaNote(file)).sort((a, b) =>
@@ -81,11 +82,11 @@ export class BatchMetadataModal extends Modal {
 				const props = readNoteProperties(content);
 				const move = planRefMove(file, props);
 				if (move) this.moves.push(move);
-				if (!isMetaNote(file)) continue;
+				if (move || !isMetaNote(file) || !this.enabled()) continue;
 				const stored = storedDoi(props);
 				let input = stored ?? '';
 				let hint = stored ? '登録済み' : '';
-				if (!stored && props.status !== '未所蔵') {
+				if (!stored) {
 					const pdf = sourcePdf(this.app, file, content);
 					if (pdf) {
 						const ids = await pdfDois(this.app, pdf).catch((): string[] => []);
@@ -101,18 +102,19 @@ export class BatchMetadataModal extends Modal {
 
 	private form() {
 		this.contentEl.empty();
-		this.contentEl.createEl('p', { text: '空欄の行は書誌情報・リンク補完をスキップします。未所蔵ノートの移動は下のスイッチで選択できます。' });
+		if (!this.enabled()) this.contentEl.createEl('p', { text: 'Crossref はオフです。旧形式の移行のみ利用できます。' });
+		else this.contentEl.createEl('p', { text: '空欄の行は書誌情報・リンク補完をスキップします。未所蔵ノートの移動は下のスイッチで選択できます。' });
 		for (const row of this.rows) {
 			new Setting(this.contentEl).setName(row.file.path).setDesc(row.hint).addText(t =>
 				t.setPlaceholder('DOI').setValue(row.input).onChange(v => { row.input = v.trim(); }));
 		}
 		for (const problem of this.problems) this.contentEl.createEl('p', { text: problem });
 		if (this.moves.length) {
-			new Setting(this.contentEl).setName(`未所蔵・旧引用ノート ${this.moves.length} 件を 99_refs/ に移動`)
+			new Setting(this.contentEl).setName(`旧未所蔵メタ・旧引用ノート ${this.moves.length} 件を 99_refs/ の引用ノートに移行`)
 				.addToggle(t => t.setValue(this.moveSelected).onChange(value => { this.moveSelected = value; }));
 		}
-		if (!this.rows.length && !this.moves.length) { this.contentEl.createEl('p', { text: '対象のメタノートがありません。' }); return; }
-		new Setting(this.contentEl).addButton(b => b.setButtonText('Crossref に照会して確認').setCta().onClick(() => this.preview()));
+		if (!this.rows.length && !this.moves.length) { this.contentEl.createEl('p', { text: this.enabled() ? '対象のメタノートがありません。' : '移行対象がありません。書誌情報の補完には Crossref を有効にしてください。' }); return; }
+		new Setting(this.contentEl).addButton(b => b.setButtonText(this.enabled() ? 'Crossref に照会して確認' : '移行先を確認').setCta().onClick(() => this.preview()));
 	}
 
 	private async preview() {
@@ -181,7 +183,7 @@ export class BatchMetadataModal extends Modal {
 		this.contentEl.empty();
 		const progress = this.contentEl.createEl('p');
 		try {
-			if (this.moveSelected) {
+			if (this.moveSelected && this.moves.length) {
 				const result = await relocateRefs(this.app, this.moves, () => !this.closed);
 				if (this.closed) return;
 				if (result.moved) this.contentEl.createEl('p', { text: `99_refs/ へ ${result.moved} 件移動しました。` });
@@ -202,7 +204,7 @@ export class BatchMetadataModal extends Modal {
 					if (this.closed) return;
 					if (item.refs.length) {
 						if (!library) {
-							const index = new ReferenceLibrary(this.app, () => !lookupStopped && !this.closed && this.lookupCited());
+							const index = new ReferenceLibrary(this.app, () => !lookupStopped && !this.closed && this.lookupCited(), () => !this.closed);
 							await index.load();
 							library = index;
 						}

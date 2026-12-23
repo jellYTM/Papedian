@@ -27,7 +27,7 @@ function load(url) {
 	return exports;
 }
 const { ReferenceModal } = load(new URL('../src/references/modal.ts', import.meta.url));
-const { pastedCitations, crossrefCitations } = load(new URL('../src/references/citation.ts', import.meta.url));
+const { crossrefCitations } = load(new URL('../src/references/citation.ts', import.meta.url));
 
 test('associating the original preserves the cited path, notes and supports rollback', async t => {
 	t.mock.method(api, 'parseYaml', () => ({ status: '未所蔵', Doi: '10.1234/c' }));
@@ -66,7 +66,7 @@ test('two papers share a reference note until a differently named note acquires 
 	assert.equal(refs.length, 2);
 	for (const id of ['A', 'B']) {
 		const note = vault.create('01_meta/' + id + '.md', '---\n{}\n---\n# References\nMy reference\n# Notes\nKeep me');
-		const modal = new ReferenceModal(app, note, () => false);
+		const modal = new ReferenceModal(app, note, { doi: '', references: [] });
 		modal.merge(id === 'A' ? refs : [{ ...refs[0], title: 'Alternate spelling' }, refs[1]]);
 		await modal.save();
 		assert.match(note.content, /\[\[99_refs\/\(ref\)Target\|(?:Target|Alternate spelling)\]\]/);
@@ -75,7 +75,7 @@ test('two papers share a reference note until a differently named note acquires 
 		const first = note.content;
 		await modal.save();
 		assert.equal(note.content, first);
-		modal.merge(pastedCitations('2｜Other book｜10.1234/book'));
+		modal.merge([{ number: '2', text: 'Other book', doi: '10.1234/book' }]);
 		await modal.save();
 		assert.equal(note.content.split('Other book ·').length, 2);
 		assert.ok(!note.content.includes('要確認'));
@@ -98,14 +98,15 @@ test('two papers share a reference note until a differently named note acquires 
 		assert.equal(source.content, first);
 	}
 	const source = notes.get('01_meta/A.md');
-	const modal = new ReferenceModal(app, source, () => false);
+	const modal = new ReferenceModal(app, source, { doi: '', references: [] });
 	modal.merge(refs.slice(0, 1));
 	await modal.save();
 	assert.equal([...notes.keys()].filter(path => path.startsWith('01_meta/')).length, 3);
-	modal.merge(pastedCitations('3｜An explicit stub｜10.1234/stub'));
+	modal.merge([{ number: '3', text: 'An explicit stub', doi: '10.1234/stub' }]);
 	modal.targets.set('10.1234/stub', 'create');
 	await modal.save();
-	assert.ok(notes.has('99_refs/(meta)An explicit stub.md'));
+	assert.ok(notes.has('99_refs/(ref)An explicit stub.md'));
+	assert.ok(![...notes.keys()].some(path => path.startsWith('99_refs/(meta)')));
 });
 
 test('bulk preview reuses a stored DOI, skips complete records, and protects late manual references', async () => {
@@ -458,7 +459,13 @@ test('normalizing a DOI URL preserves a custom citation and label containing the
 	assert.equal(mapRefRows(before, rekeyRefLine), prefix + ' · [DOI](<https://doi.org/' + fixed + '>) ' + stamp + '<!-- papedian-ref ' + encodeURIComponent(fixed) + ' unresolved -->');
 });
 
-test('bulk relocation preserves holdings and notes that changed after preview or collided', async () => {
+function migrateFrontMatter(file, change) {
+	const props = JSON.parse(file.content.split('---')[1]);
+	change(props);
+	file.content = file.content.replace(/^---\n.*\n---/, '---\n' + JSON.stringify(props) + '\n---');
+}
+
+test('bulk relocation converts holdings and notes that changed after preview or collided', async () => {
 	const { planRefMove, relocateRefs } = load(new URL('../src/references/relocate.ts', import.meta.url));
 	const files = new Map();
 	const add = (path, props) => {
@@ -468,16 +475,16 @@ test('bulk relocation preserves holdings and notes that changed after preview or
 		return file;
 	};
 	const moves = ['A', 'B', 'C'].map(id => planRefMove(add('01_meta/(meta)' + id + '.md', { status: '未所蔵' }), { status: '未所蔵' }));
-	add('99_refs/(meta)B.md', { title: 'Other paper' });
+	add('99_refs/(ref)B.md', { title: 'Other paper' });
 	moves[2].file.content = moves[2].file.content.replace('未所蔵', 'unread');
 	const app = { vault: { getAbstractFileByPath: p => p === '99_refs' ? {} : files.get(p),
-		read: file => file.content, getMarkdownFiles: () => [...files.values()] },
-		fileManager: { renameFile: (file, path) => { files.delete(file.path); file.path = path; files.set(path, file); } } };
+		read: file => file.content, cachedRead: file => file.content, getMarkdownFiles: () => [...files.values()] },
+		fileManager: { processFrontMatter: migrateFrontMatter, renameFile: (file, path) => { files.delete(file.path); file.path = path; files.set(path, file); } } };
 	const run = () => relocateRefs(app, moves, () => true);
 	const result = await run();
 	assert.equal(result.moved, 1);
 	assert.equal(result.errors.length, 1);
-	assert.ok(files.get('99_refs/(meta)A.md').content.endsWith('My notes'));
+	assert.ok(files.get('99_refs/(ref)A.md').content.endsWith('My notes'));
 	assert.ok(files.has('01_meta/(meta)B.md'));
 	assert.ok(files.has('01_meta/(meta)C.md'));
 	assert.equal((await run()).moved, 0);
@@ -489,7 +496,7 @@ test('the batch command previews and moves a DOI-less holding only on apply', as
 	file.name = '(meta)Book.md';
 	const app = { vault: { getMarkdownFiles: () => [file], cachedRead: f => f.content, read: f => f.content,
 		getAbstractFileByPath: path => path === '99_refs' ? {} : path === file.path ? file : null },
-		fileManager: { renameFile: (f, path) => { f.path = path; } } };
+		fileManager: { processFrontMatter: migrateFrontMatter, renameFile: (f, path) => { f.path = path; } } };
 	const buttons = new Map();
 	const el = () => ({ setText() {}, empty() {}, createEl: el });
 	api.Setting = class {
@@ -511,8 +518,10 @@ test('the batch command previews and moves a DOI-less holding only on apply', as
 		await buttons.get('Crossref に照会して確認')();
 		assert.equal(file.path, '01_meta/(meta)Book.md');
 		await buttons.get('一括で反映')();
-		assert.equal(file.path, '99_refs/(meta)Book.md');
+		assert.equal(file.path, '99_refs/(ref)Book.md');
 		assert.ok(file.content.endsWith('# Notes\nKeep'));
+		assert.match(file.content, /text:book/);
+		assert.ok(!file.content.includes('未所蔵'));
 	} finally { delete api.Setting; }
 });
 
@@ -754,11 +763,12 @@ test('review similar titles offline, confirm selected sources only and retain th
 test('similar title can point to a DOI ref and later promote to a meta without losing the original citation', async () => {
 	const { findMatches, applyMatch } = load(new URL('../src/references/match.ts', import.meta.url));
 	const { resolveReferences } = load(new URL('../src/references/unresolved.ts', import.meta.url));
-	const { app, note } = citationVault();
+	const { cleanPromotedRefs } = load(new URL('../src/references/cleanup.ts', import.meta.url));
+	const { app, note, files } = citationVault();
 	const path = '99_refs/(ref)Old';
 	const title = '脳の情報処理と神経回路の発達';
 	const key = 'text:' + title;
-	note(path + '.md', { title, citation: title, papedian_key: key });
+	note(path + '.md', { title, citation: title, papedian_key: key }, '# Notes');
 	const dest = note('99_refs/(ref)New.md', { title: '脳の情報処理と神経回路の発展', Doi: '10.1234/new', papedian_key: '10.1234/new' });
 	const row = '- ［1］ [[' + path + ']] · ' + title + ' <!-- papedian-path ' + encodeURIComponent(path) + ' --> <!-- papedian-ref ' + encodeURIComponent(key) + ' unresolved -->';
 	const source = note('01_meta/Source.md', {}, '# References\n' + row);
@@ -767,6 +777,12 @@ test('similar title can point to a DOI ref and later promote to a meta without l
 	await applyMatch(app, group, group.options[0].candidate, group.rows);
 	assert.ok(source.content.includes('[[99_refs/(ref)New]]'));
 	assert.ok(source.content.includes('10.1234%2Fnew unresolved -->'));
+	app.metadataCache.resolvedLinks = { [source.path]: { [dest.path]: 1 } };
+	app.metadataCache.unresolvedLinks = {};
+	app.vault.trash = file => files.delete(file.path);
+	assert.equal(await cleanPromotedRefs(app, () => true), 1);
+	assert.ok(!files.has(path + '.md'));
+	assert.ok(files.has(dest.path));
 	note('01_meta/Acquired.md', { Doi: '10.1234/new' });
 	await resolveReferences(app);
 	assert.ok(source.content.includes('[[01_meta/Acquired]] · ' + title));
@@ -778,7 +794,7 @@ test('file creation races reuse matching references and suffix other papers with
 		const { app, note, files } = citationVault();
 		const source = note('01_meta/Source.md', {});
 		const doi = '10.1234/this';
-		const base = mode === 'holding' ? '99_refs/(meta)Paper' : '99_refs/(ref)Paper';
+		const base = '99_refs/(ref)Paper';
 		let calls = 0;
 		app.vault.createFolder = () => { throw new Error('Folder already exists'); };
 		app.vault.adapter = { stat: () => ({ type: 'folder' }) };
@@ -1051,10 +1067,8 @@ test('command menu groups interleaved commands, filters by genre and label, and 
 	assert.deepEqual(calls, ['repair', 'match']);
 });
 
-test('cluster labels use only dedicated tags and follow visible nodes during pan and zoom', () => {
-	const { clusterNames, clusterCenters } = load(new URL('../src/graph/clusters.ts', import.meta.url));
-	assert.deepEqual(clusterNames(['#read', '#cluster/クラゲ', '#クラスタ/クラゲ', '#Cluster/睡眠', '#cluster/']),
-		['クラゲ', '睡眠']);
+test('cluster centers follow visible nodes during pan and zoom', () => {
+	const { clusterCenters } = load(new URL('../src/graph/clusters.ts', import.meta.url));
 	const a = { x: -5, y: 0 }, b = { x: 5, y: 5 };
 	const groups = new Map([['クラゲ', [a, b]], ['睡眠', [a]], ['トカゲ', [{ x: NaN, y: 2 }]]]);
 	const viewport = { left: -10, right: 10, top: -10, bottom: 10 };
@@ -1069,29 +1083,23 @@ test('cluster labels use only dedicated tags and follow visible nodes during pan
 	assert.equal(clusterCenters(groups, { ...viewport, top: 10 }, 800, 400).size, 0);
 });
 
-test('zoom and manual rollups work for shared descendants and reject cycles', () => {
-	const { defaultClusters, checkedConfig, zoomLevel, resolveTopics, topicIndex } = load(new URL('../src/graph/topics.ts', import.meta.url));
+test('old zoom and manual modes load as viewport selection, shared descendants still roll up and cycles are rejected', () => {
+	const { defaultClusters, checkedConfig, resolveTopics, topicIndex } = load(new URL('../src/graph/topics.ts', import.meta.url));
 	const topic = (name, parents = []) => ({ name, id: name, tags: [name], parents, checked: true });
 	const c = checkedConfig({ ...defaultClusters(), topics: [
 		topic('生物種'), topic('クラゲ', ['生物種']), topic('鉢虫綱', ['クラゲ']), topic('ミズクラゲ', ['鉢虫綱']),
 		topic('行動'), topic('高次機能'), topic('睡眠', ['行動', '高次機能']),
 	] });
-	const names = (scale, tags = ['#ミズクラゲ', '#睡眠']) => resolveTopics(tags, topicIndex(c, zoomLevel(c, scale)));
-	assert.deepEqual(names(0.25), ['生物種', '行動', '高次機能']);
-	assert.deepEqual(names(0.5), ['クラゲ', '睡眠']);
-	assert.deepEqual(names(1), ['鉢虫綱', '睡眠']);
-	assert.deepEqual(names(2), ['ミズクラゲ', '睡眠']);
+	const old = { ...c, auto: false, zoom: true, thresholds: [2], ancestors: true, relations: true };
+	assert.deepEqual(checkedConfig(old), c);
+	assert.equal(old.zoom, true);
+	const names = () => resolveTopics(['#ミズクラゲ', '#睡眠'], topicIndex(c));
+	assert.deepEqual(new Set(names()), new Set(['生物種', 'クラゲ', '鉢虫綱', 'ミズクラゲ', '睡眠', '行動', '高次機能']));
 	c.topics[4].checked = false;
-	assert.deepEqual(names(0.25), ['生物種', '高次機能']);
-	c.auto = false;
-	c.topics[0].checked = false;
-	assert.deepEqual(names(3), ['クラゲ', '高次機能']);
-	c.ancestors = true;
-	assert.deepEqual(names(3, ['#睡眠']), ['睡眠', '高次機能']);
-	assert.deepEqual(names(3, ['#cluster/未定義', '#無関係']), ['未定義']);
+	assert.deepEqual(resolveTopics(['#睡眠'], topicIndex(c)), ['睡眠', '高次機能']);
+	assert.deepEqual(resolveTopics(['#cluster/未定義', '#無関係'], topicIndex(c)), ['cluster/未定義', '無関係']);
 	c.topics[0].parents = ['ミズクラゲ'];
 	assert.throws(() => checkedConfig(c), /循環/);
-	assert.throws(() => checkedConfig({ ...defaultClusters(), thresholds: [1, 0.5] }), /倍率/);
 });
 
 test('graph files migrate legacy snapshots once, preserve simultaneous saves and detect stale classification edits', async () => {
@@ -1159,16 +1167,16 @@ test('adding selected tags respects existing topics, parent choice and aliases w
 		{ id: 's', name: '睡眠', parents: ['p'], tags: ['sleep'], checked: true },
 	];
 	const topics = addTagTopics(original, ['Sleep', '睡眠', '遊泳', 'cluster/遊泳', '観察/潜水'], 'p');
-	assert.equal(topics.length, 4);
+	assert.equal(topics.length, 5);
 	assert.deepEqual(original[1].tags, ['sleep']);
 	assert.deepEqual(topics[1].tags, ['sleep', '睡眠']);
 	assert.equal(topics[1].id, 's');
-	assert.deepEqual(topics[2].tags, ['遊泳', 'cluster/遊泳']);
+	assert.deepEqual(topics[2].tags, ['遊泳']);
+	assert.equal(topics[3].name, 'cluster/遊泳');
 	assert.deepEqual(topics[2].parents, ['p']);
-	assert.equal(topics[3].name, '観察/潜水');
+	assert.equal(topics[4].name, '観察/潜水');
 	const c = checkedConfig({ ...defaultClusters(), topics });
-	assert.deepEqual(resolveTopics(['#睡眠', '#遊泳'], topicIndex(c, 0)), ['行動']);
-	assert.deepEqual(resolveTopics(['#睡眠', '#遊泳'], topicIndex(c, 1)), ['睡眠', '遊泳']);
+	assert.deepEqual(resolveTopics(['#睡眠', '#遊泳'], topicIndex(c)), ['睡眠', '遊泳', '行動']);
 	assert.deepEqual(addTagTopics(topics, ['遊泳', '睡眠'], ''), topics);
 });
 
@@ -1210,12 +1218,12 @@ test('three cluster modes keep tag hierarchy and normalize old snapshots without
 	const { defaultClusters, checkedConfig, topicIndex } = load(new URL('../src/graph/topics.ts', import.meta.url));
 	const { paperLabels } = load(new URL('../src/graph/cluster-source.ts', import.meta.url));
 	const c = defaultClusters();
-	const index = topicIndex(c, 0);
+	const index = topicIndex(c);
 	const paper = { Author: ['Ito', 'Abe', 'Ito'], method: 'Video' };
 	const labels = source => paperLabels(source, ['#睡眠', '#cluster/行動'], paper, index);
-	assert.deepEqual(labels('mixed'), ['#行動', '#睡眠', 'Ito', 'Abe']);
+	assert.deepEqual(labels('mixed'), ['#睡眠', '#cluster/行動', 'Ito', 'Abe']);
 	assert.deepEqual(labels('author'), ['Ito', 'Abe']);
-	assert.deepEqual(labels('topics'), ['行動', '睡眠']);
+	assert.deepEqual(labels('topics'), ['睡眠', 'cluster/行動']);
 	const old = { ...c, source: 'hybrid', authorZoom: 2 };
 	assert.deepEqual(checkedConfig(old), c);
 	assert.equal(old.authorZoom, 2);
@@ -1233,7 +1241,7 @@ test('node colors use the label palette, split coauthors and leave the native gr
 	app.metadataCache.getFileCache = () => ({ frontmatter: { author: ['Abe', 'Ito'] } });
 	const node = { id: '01_meta/A.md', x: 25, y: 30, getSize: () => 10 };
 	const c = defaultClusters();
-	const index = topicIndex(c, -1);
+	const index = topicIndex(c);
 	const { VisibleGroups } = load(new URL('../src/graph/visible-groups.ts', import.meta.url));
 	const visible = new VisibleGroups();
 	const { groups } = members(app, [node], index, 'author');
@@ -1298,15 +1306,15 @@ test('mixed groups roll up tags before counting papers, including shared parents
 	api.getAllTags = () => ['#アカクラゲ', '#ミズクラゲ', '#無視', '#睡眠', '#睡眠'];
 	const nodes = [{ id: '01_meta/A.md' }, { id: '99_refs/B.md' }, { id: '01_meta/A.md' }];
 	try {
-		const { groups: wide, refs } = members(app, nodes, topicIndex(c, 0), 'mixed');
+		const { groups: wide, refs } = members(app, nodes, topicIndex(c), 'mixed');
 		assert.equal(refs.get('#生物種').length, 1);
 		assert.equal(wide.get('#生物種').length, 1);
 		assert.equal(wide.get('#睡眠').length, 1);
 		assert.equal(wide.get('Ito').length, 1);
 		assert.ok(!wide.has('#無視') && !wide.has('#ミズクラゲ'));
-		const { groups: detail } = members(app, nodes, topicIndex(c, 1), 'mixed');
+		const { groups: detail } = members(app, nodes, topicIndex(c), 'mixed');
 		assert.equal(detail.get('#クラゲ').length, 1);
-		assert.ok(!detail.has('#生物種'));
+		assert.equal(detail.get('#生物種').length, 1);
 	} finally { delete api.getAllTags; }
 	assert.equal(minimumPapers(c), 2);
 	assert.throws(() => checkedConfig({ ...c, labelLimit: 0 }), /表示上限/);
@@ -1345,7 +1353,7 @@ test('refs follow colors and lines without affecting rank, thresholds, spelling 
 	][paths.indexOf(file.path)] }, tags: ['#睡眠'] });
 	api.getAllTags = cache => cache.tags;
 	try {
-		const { groups, refs } = members(app, nodes, topicIndex(defaultClusters(), 0), 'mixed');
+		const { groups, refs } = members(app, nodes, topicIndex(defaultClusters()), 'mixed');
 		assert.ok(!groups.has('RefOnly') && !groups.has('ito'));
 		const visible = new VisibleGroups();
 		visible.reset(groups, 2, refs);
@@ -1368,30 +1376,85 @@ test('topic names match tags implicitly at the selected level, even without manu
 		{ id: 'p', name: '生物種', parents: [], tags: [], checked: true },
 		{ id: 'j', name: 'Jellyfish', parents: ['p'], tags: [], checked: true },
 	];
-	assert.deepEqual(resolveTopics(['#jellyfish'], topicIndex(c, 0)), ['生物種']);
-	assert.deepEqual(resolveTopics(['#JELLYFISH'], topicIndex(c, 1)), ['Jellyfish']);
-	assert.deepEqual(paperLabels('mixed', ['#jellyfish'], {}, topicIndex(c, 1)), ['#Jellyfish']);
+	assert.deepEqual(resolveTopics(['#jellyfish'], topicIndex(c)), ['Jellyfish', '生物種']);
+	assert.deepEqual(resolveTopics(['#JELLYFISH'], topicIndex(c)), ['Jellyfish', '生物種']);
+	assert.deepEqual(paperLabels('mixed', ['#jellyfish'], {}, topicIndex(c)), ['#Jellyfish', '#生物種']);
 	c.topics[0].checked = false;
-	assert.deepEqual(paperLabels('mixed', ['#jellyfish'], {}, topicIndex(c, 1)), []);
+	assert.deepEqual(paperLabels('mixed', ['#jellyfish'], {}, topicIndex(c)), []);
 	assert.deepEqual(c.topics[1].tags, []);
 });
 
-test('tag picker defaults to tag text and combines English aliases under a Japanese label', () => {
+test('a real primary tag groups synonyms once and preserves parent and child relationships', () => {
 	const { addTagTopics } = load(new URL('../src/graph/tag-picker.ts', import.meta.url));
+	const { mergeAliases } = load(new URL('../src/graph/tag-aliases.ts', import.meta.url));
+	const { defaultClusters, topicIndex, resolveTopics, checkedConfig } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const original = addTagTopics([], ['ミズクラゲ', 'moon_jellyfish', '鉢虫綱', '観察'], '');
+	original[1].parents = [original[2].id];
+	original[3].parents = [original[1].id];
+	const topics = mergeAliases(original, { ...original[0], tags: ['moon_jellyfish', 'Aurelia_aurita'] });
+	assert.equal(topics.length, 3);
+	assert.deepEqual(topics[0].parents, [original[2].id]);
+	assert.deepEqual(topics[2].parents, [original[0].id]);
+	const index = topicIndex({ ...defaultClusters(), topics });
+	for (const tag of ['#MOON_JELLYFISH', '#ミズクラゲ', '#Aurelia_aurita'])
+		assert.deepEqual(resolveTopics([tag], index), ['ミズクラゲ', '鉢虫綱']);
+	assert.deepEqual(resolveTopics(['#moon_jellyfish', '#ミズクラゲ', '#Aurelia_aurita'], index), ['ミズクラゲ', '鉢虫綱']);
+	assert.throws(() => mergeAliases(topics, { ...topics[0], tags: ['鉢虫綱'] }), /循環/);
+	const old = { ...defaultClusters(), auto: true, topics: [{ ...original[0], name: '表示名', tags: ['moon_jellyfish'] }] };
+	assert.equal(checkedConfig(old).topics[0].name, 'moon_jellyfish');
+});
+
+test('child picker combines vault tags and saved topics, preserving aliases and other parents', () => {
+	const { hierarchyChoices, addTagTopics } = load(new URL('../src/graph/tag-picker.ts', import.meta.url));
+	const original = [
+		{ id: 'root', name: '研究', tags: [], parents: [], checked: true },
+		{ id: 'a', name: '行動', tags: [], parents: ['root'], checked: true },
+		{ id: 'b', name: '高次機能', tags: [], parents: [], checked: true },
+		{ id: 's', name: '睡眠', tags: ['sleep'], parents: ['b'], checked: true },
+		{ id: 'm', name: '移動', tags: [], parents: ['a'], checked: true },
+	];
+	const tags = ['Sleep', '睡眠', '遊泳', '行動'].map(tag => ({ tag, count: 1 }));
+	const choices = hierarchyChoices(tags, original, 'a');
+	assert.deepEqual(choices.map(item => item.tag), ['高次機能', '睡眠', '遊泳']);
+	assert.match(choices[1].text, /#sleep/);
+	const next = addTagTopics(original, ['Sleep', '遊泳'], 'a');
+	assert.deepEqual(next[3], { ...original[3], parents: ['b', 'a'] });
+	assert.deepEqual(next[5].parents, ['a']);
+	assert.deepEqual(original[3].parents, ['b']);
+	assert.throws(() => addTagTopics(original, ['研究'], 'a'), /循環/);
+});
+
+test('vault tags can be parents and children in one operation without persisting unused tags', () => {
+	const { parentOptions, includeParents } = load(new URL('../src/graph/parent-tags.ts', import.meta.url));
+	const { addTagTopics, hierarchyChoices } = load(new URL('../src/graph/tag-picker.ts', import.meta.url));
 	const { defaultClusters, topicIndex, resolveTopics } = load(new URL('../src/graph/topics.ts', import.meta.url));
-	assert.equal(addTagTopics([], ['jellyfish'], '')[0].name, 'jellyfish');
-	const display = new Map([['jellyfish', 'クラゲ'], ['medusa', 'クラゲ']]);
-	const topics = addTagTopics([], ['jellyfish', 'medusa'], '', display);
-	assert.equal(topics.length, 1);
-	assert.deepEqual(topics[0].tags, ['jellyfish', 'medusa']);
-	const c = { ...defaultClusters(), topics };
-	const index = topicIndex(c, 0);
-	for (const tag of ['#Jellyfish', '#medusa', '#クラゲ']) assert.deepEqual(resolveTopics([tag], index), ['クラゲ']);
-	assert.deepEqual(resolveTopics(['#jellyfish', '#クラゲ', '#medusa'], index), ['クラゲ']);
-	topics[0].name = '海月';
-	const renamed = topicIndex(c, 0);
-	assert.deepEqual(resolveTopics(['#クラゲ'], renamed), []);
-	assert.deepEqual(resolveTopics(['#jellyfish', '#海月'], renamed), ['海月']);
+	const tags = ['行動', '睡眠', '無関係'].map(tag => ({ tag, count: 1 }));
+	const options = parentOptions([], tags);
+	const id = options[0].id;
+	const draft = includeParents([], options, [id]);
+	assert.deepEqual(hierarchyChoices(tags, draft, id).map(row => row.tag), ['睡眠', '無関係']);
+	const topics = addTagTopics(draft, ['睡眠'], id);
+	assert.deepEqual(topics.map(t => t.name), ['行動', '睡眠']);
+	assert.deepEqual(topics[1].parents, [id]);
+	const config = { ...defaultClusters(), topics };
+	assert.deepEqual(resolveTopics(['#睡眠'], topicIndex(config)), ['睡眠', '行動']);
+	assert.deepEqual(parentOptions(topics, tags, id).map(t => t.name), ['無関係']);
+	assert.deepEqual(includeParents([], options, []), []);
+});
+
+test('editing parents reuses saved aliases, hides descendants and supports multiple vault parents', () => {
+	const { parentOptions, includeParents } = load(new URL('../src/graph/parent-tags.ts', import.meta.url));
+	const topics = [
+		{ id: 'a', name: 'クラゲ', tags: ['jellyfish'], parents: [], checked: true },
+		{ id: 'b', name: '鉢虫綱', tags: [], parents: ['a'], checked: true },
+		{ id: 'c', name: 'ミズクラゲ', tags: [], parents: ['b'], checked: true },
+	];
+	const tags = ['JELLYFISH', 'クラゲ', '生物種', '研究対象', 'ミズクラゲ'].map(tag => ({ tag }));
+	const options = parentOptions(topics, tags, 'a');
+	assert.deepEqual(options.map(t => t.name), ['生物種', '研究対象']);
+	assert.equal(includeParents(topics, options, options.map(t => t.id)).length, 5);
+	assert.equal(parentOptions(topics, tags, 'c').filter(t => t.id === 'a').length, 1);
+	assert.equal(topics.length, 3);
 });
 
 test('tag text round trips multiple parents, disabled labels and aliases and rejects invalid indentation', () => {
@@ -1403,4 +1466,345 @@ test('tag text round trips multiple parents, disabled labels and aliases and rej
 	assert.equal(topics[1].parents.length, 2);
 	assert.throws(() => parseTagText('行動\n    睡眠', []), /2 行目/);
 	assert.throws(() => parseTagText('A\n  B\n    C\n      B', []), /循環/);
+});
+
+test('automatic cleanup recovers orphaned copies with a linked DOI replacement or a unique meta', async () => {
+	const { discoverPromotions, cleanPromotedRefs } = load(new URL('../src/references/cleanup.ts', import.meta.url));
+	for (const meta of [false, true]) {
+		const { app, note, files } = citationVault();
+		const doi = '10.1234/paper';
+		const props = { Doi: doi, papedian_key: doi, citation: 'old' };
+		const old = note('99_refs/(ref)Old.md', props, '# Notes');
+		const edited = note('99_refs/(ref)Edited.md', props, '# Notes\nkeep');
+		const other = note('99_refs/(ref)Other.md', { ...props, tags: ['keep'] }, '# Notes');
+		const target = note(meta ? '01_meta/(meta)New.md' : '99_refs/(ref)New.md', props, '# Notes');
+		const path = target.path.slice(0, -3);
+		const source = note('01_meta/Source.md', {}, '# References\n- ［1］ [[' + path + ']] · New <!-- papedian-path ' +
+			encodeURIComponent(path) + ' --> <!-- papedian-ref 10.1234%2Fpaper ' + (meta ? 'linked' : 'unresolved') + ' -->');
+		app.metadataCache.getFileCache = file => ({ frontmatter: JSON.parse(file.content.split('---')[1]) });
+		app.metadataCache.resolvedLinks = { [source.path]: { [target.path]: 1 } };
+		app.metadataCache.unresolvedLinks = {};
+		app.vault.trash = (file, system) => { assert.equal(system, false); files.delete(file.path); };
+		await discoverPromotions(app, () => true);
+		assert.equal(await cleanPromotedRefs(app, () => true), 1);
+		assert.ok(!files.has(old.path));
+		for (const file of [edited, other, target, source]) assert.ok(files.has(file.path));
+	}
+});
+
+test('visible tag branches refine within the limit, independent of zoom, and roll back on pan', () => {
+	const { VisibleGroups } = load(new URL('../src/graph/visible-groups.ts', import.meta.url));
+	const { parseTagText } = load(new URL('../src/graph/tag-text.ts', import.meta.url));
+	const { defaultClusters, topicIndex, resolveTopics } = load(new URL('../src/graph/topics.ts', import.meta.url));
+	const topics = parseTagText('クラゲ\n  鉢虫綱\n    ミズクラゲ\n    サカサクラゲ\n  箱虫綱\n    アンドンクラゲ', []);
+	const c = { ...defaultClusters(), source: 'topics', topics };
+	const index = topicIndex(c);
+	assert.deepEqual(index, topicIndex({ ...c, zoom: true, auto: false }));
+	const groups = new Map();
+	let x = 0;
+	for (const [tag, n] of [['ミズクラゲ', 1], ['サカサクラゲ', 2], ['アンドンクラゲ', 8], ['睡眠', 2], ['眼', 5]]) {
+		const nodes = Array.from({ length: n }, () => ({ x: x++, y: 0 }));
+		const names = resolveTopics(['#' + tag], index);
+		for (const name of names.length ? names : [tag]) groups.set(name, [...groups.get(name) ?? [], ...nodes]);
+	}
+	const visible = new VisibleGroups();
+	const view = { left: 0, right: 20, top: -1, bottom: 1 };
+	for (const minimum of [1, 2]) {
+		visible.reset(groups, minimum, new Map(), index.relations);
+		visible.update(view, 3, minimum, true);
+		assert.deepEqual([...visible.counts], [['アンドンクラゲ', 8], ['眼', 5], ['鉢虫綱', 3]]);
+		visible.update({ ...view, left: 1 }, 3, minimum, true);
+		assert.equal(visible.counts.get('サカサクラゲ'), 2);
+		assert.ok(!visible.groups.has('鉢虫綱'));
+		visible.update({ ...view, right: 0 }, 3, minimum, true);
+		assert.deepEqual([...visible.counts], minimum === 1 ? [['ミズクラゲ', 1]] : []);
+	}
+});
+
+test('shared descendants use a single label, independent authors remain eligible', () => {
+	const { VisibleGroups } = load(new URL('../src/graph/visible-groups.ts', import.meta.url));
+	const visible = new VisibleGroups();
+	const nodes = [{ x: 1, y: 1 }, { x: 2, y: 2 }];
+	const parents = new Map([['#睡眠', new Set(['#行動', '#高次機能'])]]);
+	const groups = new Map(['#睡眠', '#行動', '#高次機能', 'Ito'].map(n => [n, nodes]));
+	visible.reset(groups, 1, new Map(), parents);
+	visible.update({ left: 0, top: 0, right: 3, bottom: 3 }, 2, 1, true);
+	assert.deepEqual([...visible.counts], [['#睡眠', 2], ['Ito', 2]]);
+});
+
+test('cluster search keeps native colors and follows the target on screen', () => {
+	const { highlightFile, withoutHighlight } = load(new URL('../src/graph/highlight.ts', import.meta.url));
+	const { sonarPosition } = load(new URL('../src/graph/sonar.ts', import.meta.url));
+	const original = { colorGroups: [{ query: '[year:2020]', color: { a: 1, rgb: 128 } }],
+		search: 'path:"01_meta/"', showAttachments: false, showOrphans: false };
+	const file = { path: '02_assets/A/A.pdf', extension: 'pdf' };
+	const { highlight, options } = highlightFile(original, file, true);
+	assert.equal(highlight.path, file.path);
+	assert.equal(options.colorGroups, undefined);
+	assert.equal(options.showAttachments, true);
+	assert.ok(options.search.includes(' OR '));
+	const current = { ...original, ...options };
+	assert.deepEqual(current.colorGroups, original.colorGroups);
+	assert.deepEqual(withoutHighlight(current, highlight), original);
+	assert.equal(withoutHighlight({ ...current, search: 'edited' }, highlight).search, 'edited');
+	const bounds = { top: 10, left: 5, bottom: 110, right: 105 };
+	const target = { x: 55, y: 60, getSize: () => 10 };
+	assert.deepEqual(sonarPosition(target, bounds, 200, 100, 0.5), { x: 100, y: 50, radius: 15 });
+	assert.equal(sonarPosition(target, { ...bounds, left: 60 }, 200, 100, 0.5), undefined);
+});
+
+test('cluster palette draws a split outline without painting over a publication year', () => {
+	const { paintNodes } = load(new URL('../src/graph/cluster-source.ts', import.meta.url));
+	const strokes = [];
+	const ctx = { canvas: { width: 100, height: 100 }, save() {}, restore() {}, setLineDash() {}, beginPath() {},
+		arc(x, y, r) { assert.ok(r > 10); }, stroke() { strokes.push(this.strokeStyle); } };
+	paintNodes(ctx, new Map([[{ x: 20, y: 20, getSize: () => 10 }, ['red', 'blue']]]),
+		{ left: 0, right: 100, top: 0, bottom: 100 }, 1, true);
+	assert.deepEqual(strokes, ['red', 'blue']);
+});
+
+test('work tabs keep a Crossref request and a draft alive across switches and stop on close', async () => {
+	const element = () => ({ empty() {}, createDiv: element, createEl: element, setText() {} });
+	api.ItemView = class { constructor(leaf) { this.leaf = leaf; this.contentEl = element(); } };
+	const { WorkTabs } = load(new URL('../src/work-tabs.ts', import.meta.url));
+	let create, unload, current;
+	const workspace = {
+		getLeaf(mode) {
+			assert.equal(mode, 'tab');
+			return { async setViewState(state) {
+				assert.equal(state.pinned, true);
+				current = this;
+				this.view = create(this);
+				await this.view.onOpen();
+			}, detach() { this.view.onClose(); } };
+		},
+		revealLeaf(leaf) { current = leaf; },
+	};
+	const manager = new WorkTabs({ app: { workspace }, registerView(type, factory) { create = factory; }, register(fn) { unload = fn; } });
+	const { app, note } = citationVault();
+	const source = note('01_meta/A.md', { Doi: '10.1234/abc' });
+	let answer, started, requests = 0;
+	const requested = new Promise(resolve => { started = resolve; });
+	api.requestUrl = () => new Promise(resolve => { answer = resolve; requests++; started(); });
+	const { MetadataModal } = load(new URL('../src/metadata/modal.ts', import.meta.url));
+	const form = new MetadataModal(app, source, () => true);
+	let preview;
+	form.preview = value => { preview = value; };
+	await manager.open('paper', '書誌', () => form);
+	const paper = current;
+	await requested;
+	const draft = { onOpen() { this.value = '編集中'; }, onClose() { this.closed = true; } };
+	await manager.open('tags', 'タグ', () => draft);
+	answer({ status: 200, json: { message: { DOI: '10.1234/abc', title: ['Paper'] } } });
+	await new Promise(resolve => setTimeout(resolve, 0));
+	assert.equal(preview.title, 'Paper');
+	assert.equal(requests, 1);
+	await manager.open('paper', '書誌', () => assert.fail('duplicate request'));
+	assert.equal(current, paper);
+	assert.equal(draft.value, '編集中');
+	assert.equal(draft.closed, undefined);
+	current.detach();
+	assert.equal(form.closed, true);
+	unload();
+	assert.equal(draft.closed, true);
+	delete api.requestUrl;
+});
+
+test('legacy migration keeps the memo, converts linked rows, and refuses files with a source', async () => {
+	const { planRefMove, relocateRefs } = load(new URL('../src/references/relocate.ts', import.meta.url));
+	const { app, files, note } = citationVault();
+	const props = { Doi: '10.1234/b', status: '未所蔵', citation: 'Paper B' };
+	const old = note('99_refs/(meta)B.md', props, '# Links\n- Source: [[]]\n- Translation: [[]]\n# Notes\nMy notes');
+	old.name = '(meta)B.md';
+	const other = { Doi: '10.1234/c', status: '未所蔵' };
+	const owned = note('01_meta/(meta)C.md', other, '# Links\n- Source: [[02_assets/C/C.pdf]]');
+	owned.name = '(meta)C.md';
+	const a = note('01_meta/(meta)A.md', {}, '# References\n- ［1］ [[99_refs/(meta)B]] · Paper B <!-- papedian-ref 10.1234%2Fb linked -->');
+	app.vault.createFolder = () => {};
+	app.fileManager = { processFrontMatter: migrateFrontMatter, renameFile(file, path) {
+		files.delete(file.path);
+		file.path = path;
+		file.name = path.split('/').pop();
+		files.set(path, file);
+	} };
+	const result = await relocateRefs(app, [planRefMove(old, props), planRefMove(owned, other)], () => true);
+	assert.equal(result.moved, 1);
+	assert.equal(result.errors.length, 1);
+	assert.equal(old.path, '99_refs/(ref)B.md');
+	assert.ok(old.content.includes('papedian_key') && old.content.includes('My notes'));
+	assert.ok(a.content.includes('[[99_refs/(ref)B]]') && a.content.includes('papedian-path') && a.content.includes('unresolved -->'));
+	assert.equal(owned.path, '01_meta/(meta)C.md');
+});
+
+test('reading list stays available without overriding sidebar selection or the editor', async () => {
+	api.ItemView = class {};
+	api.View = class {};
+	api.debounce = fn => Object.assign(fn, { cancel() {} });
+	const { registerReadingList } = load(new URL('../src/reading-list.ts', import.meta.url));
+	const editor = { getRoot: () => 'editor' };
+	let selected = editor;
+	let list, ready, changed;
+	let created = 0, reveals = 0;
+	const cleanup = [];
+	const workspace = {
+		onLayoutReady(fn) { ready = fn; },
+		on(event, fn) { assert.equal(event, 'layout-change'); changed = fn; },
+		getLeavesOfType(type) {
+			assert.equal(type, 'papedian-reading-list');
+			return list ? [list] : [];
+		},
+		getRightLeaf() {
+			created++;
+			return {
+				async setViewState(state) {
+					assert.equal(state.type, 'papedian-reading-list');
+					changed();
+					list = this;
+					if (state.active) selected = this;
+				},
+				detach() { list = undefined; changed(); },
+			};
+		},
+		getActiveViewOfType() { return { leaf: selected }; },
+		async revealLeaf(leaf) { reveals++; selected = leaf; changed(); },
+		setActiveLeaf(leaf, opts) { assert.equal(opts.focus, false); selected = leaf; },
+	};
+	const settings = { keepReadingListOpen: true };
+	const plugin = {
+		app: { workspace }, settings, registerView() {}, registerEvent() {},
+		register(fn) { cleanup.push(fn); },
+	};
+	const tick = () => new Promise(resolve => setImmediate(resolve));
+	let apply = registerReadingList(plugin);
+	ready();
+	changed();
+	await tick();
+	assert.equal(created, 1);
+	assert.equal(selected, editor);
+	changed();
+	assert.equal(reveals, 1);
+	list.detach();
+	await tick();
+	assert.equal(created, 2);
+	assert.equal(selected, editor);
+	cleanup.splice(0).forEach(fn => fn());
+	apply = registerReadingList(plugin);
+	ready();
+	await tick();
+	assert.equal(created, 2, 'reuse restored tab on startup');
+	assert.equal(reveals, 3);
+	settings.keepReadingListOpen = false;
+	apply();
+	assert.equal(list, undefined);
+	changed();
+	await tick();
+	assert.equal(created, 2, 'disabled list stays closed');
+	settings.keepReadingListOpen = true;
+	apply();
+	await tick();
+	assert.equal(created, 3);
+	cleanup.forEach(fn => fn());
+	changed();
+	assert.equal(created, 3, 'do not reopen after unload');
+});
+
+test('sonar is replaced for 30 seconds, keeps manual changes and never opens a graph on expiry', async t => {
+	const { GraphSearch } = load(new URL('../src/graph/highlight.ts', import.meta.url));
+	const original = { search: 'tag:#other', showOrphans: false, showAttachments: false, colorGroups: [] };
+	const current = structuredClone(original);
+	const view = { dataEngine: { getOptions: () => current, setOptions: changes => Object.assign(current, changes) }, onOptionsChange() {} };
+	const timers = [];
+	const cleared = [];
+	let unload, reveals = 0;
+	t.mock.method(globalThis.window, 'setTimeout', (fn, ms) => { timers.push({ fn, ms }); return timers.length; });
+	t.mock.method(globalThis.window, 'clearTimeout', id => { cleared.push(id); });
+	api.Notice = class {};
+	const plugin = { settings: {}, register(fn) { unload = fn; }, app: { workspace: {
+		getActiveViewOfType: () => null, getLeavesOfType: () => [{ view }], revealLeaf() { reveals++; },
+	} } };
+	const search = new GraphSearch(plugin);
+	await search.show({ path: 'A.pdf', extension: 'pdf' });
+	assert.equal(search.highlight.path, 'A.pdf');
+	assert.equal(search.view, view);
+	assert.equal(current.showAttachments, true);
+	assert.deepEqual(current.colorGroups, []);
+	assert.equal(plugin.settings.graphHighlight, undefined);
+	plugin.settings.showClusters = true;
+	await search.show({ path: 'B.md', extension: 'md' });
+	assert.deepEqual(cleared, [1]);
+	assert.deepEqual(timers.map(x => x.ms), [30000, 30000]);
+	timers[0].fn();
+	assert.equal(search.highlight.path, 'B.md');
+	assert.equal(current.showAttachments, false);
+	assert.ok(!current.search.includes('A'));
+	current.search = 'edited';
+	timers[1].fn();
+	assert.equal(search.highlight, undefined);
+	assert.deepEqual(current, { ...original, search: 'edited' });
+	assert.equal(reveals, 2);
+	await search.show({ path: 'A.pdf', extension: 'pdf' });
+	unload();
+	assert.deepEqual(cleared, [1, 2, 3]);
+	assert.deepEqual(current, { ...original, search: 'edited' });
+});
+
+test('manual entry accepts title and DOI pairs, legacy numbered rows, and offline books', () => {
+	const { pastedCitations } = load(new URL('../src/references/citation.ts', import.meta.url));
+	assert.deepEqual(pastedCitations('A｜https://doi.org/10.1234/ABC\n2|B|10.1234/B\nC\n D\t10.1234/D'), [
+		{ number: '1', text: 'A', doi: '10.1234/abc' },
+		{ number: '2', text: 'B', doi: '10.1234/b' },
+		{ number: '3', text: 'C', doi: undefined },
+		{ number: '4', text: 'D', doi: '10.1234/d' },
+	]);
+	assert.throws(() => pastedCitations('A\nB｜bad'), /2 行目/);
+	assert.throws(() => pastedCitations('｜10.1234/a'), /1 行目/);
+});
+
+test('manual references can be previewed, corrected and saved without a DOI on the source', async () => {
+	const files = new Map();
+	const source = new TFile('01_meta/(meta)A.md', '---\n{}\n---\n# Notes\nMy text');
+	const owned = new TFile('01_meta/(meta)B.md', '---\n{"Doi":"10.1234/b"}\n---');
+	for (const file of [source, owned]) files.set(file.path, file);
+	const vault = {
+		getMarkdownFiles: () => [...files.values()], getAbstractFileByPath: path => path === '99_refs' ? {} : files.get(path),
+		read: file => file.content, cachedRead: file => file.content,
+		process(file, fn) { file.content = fn(file.content); return file.content; },
+		create(path, content) { const file = new TFile(path, content); files.set(path, file); return file; },
+	};
+	const buttons = new Map();
+	let input;
+	const old = { Setting: api.Setting, Notice: api.Notice };
+	api.Notice = class {};
+	api.Setting = class {
+		setName() { return this; }
+		setDesc() { return this; }
+		addTextArea(cb) {
+			cb({ inputEl: {}, setValue() { return this; }, setPlaceholder() { return this; }, onChange(fn) { input = fn; } });
+			return this;
+		}
+		addButton(cb) {
+			let label;
+			cb({ setButtonText(s) { label = s; return this; }, setCta() { return this; }, setDisabled() { return this; },
+				onClick(fn) { buttons.set(label, fn); } });
+			return this;
+		}
+	};
+	try {
+		const modal = new ReferenceModal({ vault }, source);
+		modal.titleEl = { setText() {} };
+		modal.contentEl = { empty() { buttons.clear(); }, createEl() { return this; }, setText() {} };
+		await modal.onOpen();
+		input('Typo｜10.1234/x');
+		buttons.get('候補に追加')();
+		buttons.get('候補から外す')();
+		input('Owned｜10.1234/B\nNew paper｜10.1234/c\nSame paper|10.1234/C');
+		buttons.get('候補に追加')();
+		assert.equal(files.size, 2);
+		await buttons.get('2 件を反映')();
+		assert.ok(source.content.includes('[[01_meta/(meta)B]]'));
+		assert.ok(source.content.includes('[[99_refs/(ref)New paper|New paper]]'));
+		assert.equal(files.size, 3);
+		assert.match(files.get('99_refs/(ref)New paper.md').content, /10\.1234\/c/);
+		assert.ok(source.content.includes('My text'));
+	} finally { Object.assign(api, old); }
 });

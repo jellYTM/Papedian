@@ -27,8 +27,8 @@ export class ClusterLines {
 	}
 
 	draw(c: ClusterConfig, labels: Map<string, HTMLElement>, positions: Map<string, Point>,
-		groups: Map<string, Point[]>, relations: Map<string, Set<string>>, viewport: Viewport | undefined,
-		colors: Map<Point, string[]>, nodeScale: number) {
+		groups: Map<string, Point[]>, viewport: Viewport | undefined,
+		colors: Map<Point, string[]>, nodeScale: number, rings: boolean) {
 		if (this.selected && !positions.has(this.selected)) this.selected = undefined;
 		if (this.hovered && !positions.has(this.hovered)) this.hovered = undefined;
 		const current = this.hovered ?? this.selected;
@@ -38,7 +38,7 @@ export class ClusterLines {
 			el.setAttribute('aria-pressed', String(name === this.selected));
 		}
 		this.dirty = false;
-		if (!viewport || (!colors.size && !c.relations && (c.lines === 'off' || (c.lines === 'hover' && !current)))) {
+		if (!viewport || (!colors.size && (c.lines === 'off' || (c.lines === 'hover' && !current)))) {
 			this.canvas.hide();
 			return;
 		}
@@ -65,24 +65,8 @@ export class ClusterLines {
 		}
 		ctx.stroke();
 		if (colors.size) {
-			paintNodes(ctx, colors, viewport, nodeScale);
+			paintNodes(ctx, colors, viewport, nodeScale, rings);
 			ctx.globalAlpha = 0.65;
 		}
-		if (!c.relations) return;
-		ctx.setLineDash([8, 3, 2, 3]);
-		ctx.lineWidth = 2;
-		ctx.beginPath();
-		for (const [name, parents] of relations) {
-			const child = positions.get(name);
-			if (!child) continue;
-			for (const id of parents) {
-				const parent = positions.get(id);
-				if (!parent) continue;
-				ctx.moveTo(child.x, child.y);
-				ctx.lineTo(parent.x, parent.y);
-			}
-		}
-		ctx.stroke();
-		ctx.lineWidth = 1;
 	}
 }

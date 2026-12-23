@@ -1,4 +1,5 @@
-import { App, Modal, Notice, Setting, TFile } from 'obsidian';
+import { WorkForm } from '../work-form';
+import { App, Notice, Setting, TFile } from 'obsidian';
 import { isMetaNote } from '../metadata/note';
 import { graphPapers, YearGroup } from './year-colors';
 
@@ -42,7 +43,7 @@ export function statusGroups(colors: Partial<Record<Kind, number>>): YearGroup[]
 	});
 }
 
-export class StatusColorModal extends Modal {
+export class StatusColorModal extends WorkForm {
 	constructor(app: App, private apply: (groups: YearGroup[]) => Promise<void>) { super(app); }
 
 	onOpen() {
@@ -71,5 +72,5 @@ export class StatusColorModal extends Modal {
 		}));
 	}
 
-	onClose() { this.contentEl.empty(); }
+	onClose() { this.contentEl?.empty(); }
 }

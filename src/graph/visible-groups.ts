@@ -1,4 +1,5 @@
 import { clusterColor } from './cluster-source';
+import { refine } from './refine';
 
 interface Dot { x: number; y: number }
 interface Bounds { left: number; top: number; right: number; bottom: number }
@@ -11,13 +12,15 @@ export class VisibleGroups<T extends Dot> {
 	private candidates: Group<T>[] = [];
 	private previous = new Set<string>();
 	private changed = true;
+	private parents?: Map<string, Set<string>>;
 	private refs = new Map<string, T[]>();
 	groups = new Map<string, T[]>();
 	linked = new Map<string, T[]>();
 	colors = new Map<T, string[]>();
 	counts = new Map<string, number>();
 
-	reset(groups: Map<string, T[]>, minimum: number, refs = new Map<string, T[]>()) {
+	reset(groups: Map<string, T[]>, minimum: number, refs = new Map<string, T[]>(), parents?: Map<string, Set<string>>) {
+		this.parents = parents;
 		this.refs = refs;
 		const memberships = new Map<T, Group<T>[]>();
 		this.candidates = [];
@@ -37,9 +40,9 @@ export class VisibleGroups<T extends Dot> {
 	}
 
 	update(view: Bounds | undefined, limit: number, minimum: number, color: boolean) {
+		const inside = ({ x, y }: T) => !!view && x >= view.left && x <= view.right && y >= view.top && y <= view.bottom;
 		for (const paper of this.papers) {
-			const { x, y } = paper.node;
-			const visible = !!view && x >= view.left && x <= view.right && y >= view.top && y <= view.bottom;
+			const visible = inside(paper.node);
 			if (paper.visible === visible) continue;
 			paper.visible = visible;
 			this.changed = true;
@@ -48,13 +51,14 @@ export class VisibleGroups<T extends Dot> {
 		if (!this.changed) return;
 		this.changed = false;
 		// Maintain only the best N candidates. Resolve ties in favor of existing labels.
-		const ranked: Group<T>[] = [];
+		let ranked: Group<T>[] = [];
 		const before = (a: Group<T>, b: Group<T>) => {
 			if (a.count !== b.count) return a.count > b.count;
 			const wasShown = this.previous.has(a.name), otherShown = this.previous.has(b.name);
 			return wasShown === otherShown ? a.name < b.name : wasShown;
 		};
 		for (const group of this.candidates) {
+			if (this.parents?.has(group.name)) continue;
 			if (group.count < minimum || (ranked.length === limit && !before(group, ranked[limit - 1]!))) continue;
 			let low = 0, high = ranked.length;
 			while (low < high) {
@@ -65,6 +69,7 @@ export class VisibleGroups<T extends Dot> {
 			ranked.splice(low, 0, group);
 			if (ranked.length > limit) ranked.pop();
 		}
+		if (this.parents?.size) ranked = refine(ranked, this.candidates, this.parents, minimum, limit, inside, before);
 		if (ranked.length > 0 && ranked.length === this.groups.size && ranked.every(g => this.groups.has(g.name))) {
 			for (const group of ranked) this.counts.set(group.name, group.count);
 			return;

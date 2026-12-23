@@ -1,12 +1,13 @@
-import { Modal, Notice, Setting } from 'obsidian';
+import { WorkForm } from '../work-form';
+import { Notice, Setting } from 'obsidian';
 import { PagedList } from '../paged-list';
 import { inspectCitationLinks, repairCitationLinks } from './audit';
 
-export class CitationAuditModal extends Modal {
+export class CitationAuditModal extends WorkForm {
 	private closed = false;
 	async onOpen() {
-		this.titleEl.setText('グラフの引用リンクを確認・修正');
-		this.contentEl.setText('引用行とグラフのリンクを照合しています…');
+		this.titleEl.setText('参考文献の内部リンクを確認・修正');
+		this.contentEl.setText('引用行と内部リンクの参照先を照合しています…');
 		try {
 			const findings = await inspectCitationLinks(this.app);
 			if (this.closed) return;
@@ -38,5 +39,5 @@ export class CitationAuditModal extends Modal {
 			}));
 		} catch (error) { if (!this.closed) this.contentEl.setText(String(error)); }
 	}
-	onClose() { this.closed = true; this.contentEl.empty(); }
+	onClose() { this.closed = true; this.contentEl?.empty(); }
 }

@@ -1,5 +1,5 @@
 import type Papedian from './main';
-import { debounce, ItemView, Notice, requireApiVersion, Setting, TFile, WorkspaceLeaf } from 'obsidian';
+import { debounce, ItemView, Notice, requireApiVersion, Setting, TFile, View, WorkspaceLeaf } from 'obsidian';
 import { readingState } from './graph/status-colors';
 import { graphPapers } from './graph/year-colors';
 import { PagedList } from './paged-list';
@@ -56,20 +56,64 @@ class ReadingList extends ItemView {
 
 export function registerReadingList(plugin: Papedian) {
 	plugin.registerView(viewType, leaf => new ReadingList(leaf));
-	plugin.addMenuCommand({
-		id: 'show-reading-list', name: '【読書状況の確認】未読・読書中・既読の一覧を開く',
-		callback: async () => {
-			const workspace = plugin.app.workspace;
-			try {
-				let leaf = workspace.getLeavesOfType(viewType)[0];
-				if (!leaf) {
-					leaf = workspace.getRightLeaf(false) ?? undefined;
-					if (!leaf) throw new Error('右サイドバーを開けませんでした。');
-					await leaf.setViewState({ type: viewType, active: true });
-				}
-				if (requireApiVersion('1.7.2')) await workspace.revealLeaf(leaf);
-				else { workspace.rightSplit.expand(); workspace.setActiveLeaf(leaf); }
-			} catch (error) { new Notice(String(error)); }
-		},
+	const { workspace } = plugin.app;
+	let active = true;
+	let opening = false;
+	let ready = false;
+	let failed = false;
+	const enabled = () => plugin.settings.keepReadingListOpen === true;
+	const current = () => workspace.getLeavesOfType(viewType)[0];
+
+	async function open() {
+		if (!active || opening) return;
+		opening = true;
+		failed = false;
+		try {
+			let leaf = current();
+			if (!leaf) {
+				leaf = workspace.getRightLeaf(false) ?? undefined;
+				if (!leaf) throw new Error('右サイドバーを開けませんでした。');
+				await leaf.setViewState({ type: viewType, active: false });
+			}
+			if (!active) return;
+			if (!enabled()) {
+				if (current() === leaf) leaf.detach();
+				return;
+			}
+			const previous = workspace.getActiveViewOfType(View)?.leaf;
+			if (requireApiVersion('1.7.2')) await workspace.revealLeaf(leaf);
+			else {
+				workspace.rightSplit.expand();
+				workspace.setActiveLeaf(leaf, { focus: false });
+			}
+			if (active && previous && previous !== leaf && previous.getRoot() !== workspace.rightSplit &&
+				workspace.getActiveViewOfType(View)?.leaf === leaf) {
+				workspace.setActiveLeaf(previous, { focus: false });
+			}
+		} catch (error) {
+			failed = true;
+			if (active) new Notice(String(error));
+		} finally { opening = false; }
+	}
+
+	plugin.register(() => { active = false; });
+	workspace.onLayoutReady(() => {
+		if (!active) return;
+		ready = true;
+		// Wait for moves between tab groups to finish before replacing a closed tab.
+		const restore = debounce(() => {
+			if (active && enabled() && !failed && !current()) void open();
+		}, 250, true);
+		plugin.register(() => restore.cancel());
+		plugin.registerEvent(workspace.on('layout-change', () => {
+			if (enabled() && !opening && !failed) restore();
+		}));
+		if (enabled()) void open();
 	});
+
+	return () => {
+		if (!ready || !active) return;
+		if (enabled()) void open();
+		else current()?.detach();
+	};
 }

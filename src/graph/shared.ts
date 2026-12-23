@@ -1,32 +1,25 @@
-import { Notice } from 'obsidian';
-import type Papedian from '../main';
+import { Notice, Setting } from 'obsidian';
+import type { GraphFiles } from './files';
 import type { GraphSnapshot } from './history';
 export { sharedOptions } from './options';
-import { graphOptions } from './year-colors';
 
-export function registerSharedGraph(plugin: Papedian, beforeChange: (options: Record<string, unknown>) => void,
-	snapshot: (options: Record<string, unknown>) => GraphSnapshot, restore: (entry: GraphSnapshot) => void) {
-	for (const save of [true, false]) plugin.addMenuCommand({
-		id: save ? 'save-shared-graph' : 'load-shared-graph',
-		name: save ? '【グラフ設定の共有】現在の設定をファイルに書き出す' : '【グラフ設定の共有】ファイルから設定を読み込む',
-		callback: async () => {
+// Keep existing shared/ sync setups accessible from the graph library.
+export function sharedControls(parent: HTMLElement, files: GraphFiles, entry: GraphSnapshot,
+	restore: (entry: GraphSnapshot) => Promise<void>) {
+	const section = parent.createEl('details');
+	section.createEl('summary', { text: '共有フォルダを使う' });
+	new Setting(section).setName('共有設定').setDesc('共有フォルダ（shared/）だけを同期している端末と設定をやり取りできます。')
+		.addButton(b => b.setButtonText('共有用に保存').onClick(async () => {
 			try {
-				const files = plugin.graphFiles;
-				if (!files) throw new Error('グラフ設定の保存先を確認してください。');
-				const graph = await graphOptions(plugin.app);
-				if (save) await files.save('shared', snapshot(graph.current));
-				else {
-					const [preset] = await files.read('shared');
-					if (!preset) throw new Error('共有設定がありません。保存した端末から同期してください。');
-					beforeChange(graph.current);
-					graph.apply(preset.options);
-					plugin.settings.yearGroups = preset.generated;
-					plugin.settings.yearRange = preset.range;
-					restore(preset);
-					await plugin.saveSettings();
-				}
-				new Notice(save ? '共有設定を新しいファイルに保存しました。' : '最新の共有設定を反映しました。');
+				await files.save('shared', { ...entry, time: Date.now() });
+				new Notice('共有設定を新しいファイルに保存しました。');
 			} catch (error) { new Notice(String(error)); }
-		},
-	});
+		}))
+		.addButton(b => b.setButtonText('最新の共有設定を呼び出す').onClick(async () => {
+			try {
+				const [preset] = await files.read('shared');
+				if (!preset) throw new Error('共有設定がありません。保存した端末から同期してください。');
+				await restore(preset);
+			} catch (error) { new Notice(String(error)); }
+		}));
 }

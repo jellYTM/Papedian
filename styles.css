@@ -100,3 +100,43 @@
 	border-radius: 50%;
 }
 .papedian-tag-text { width: 100%; font-family: var(--font-monospace); tab-size: 2; }
+
+.papedian-sonar {
+	position: absolute;
+	pointer-events: none;
+	z-index: 2;
+	left: var(--sonar-x);
+	top: var(--sonar-y);
+	width: calc(2 * var(--sonar-radius));
+	height: calc(2 * var(--sonar-radius));
+	transform: translate(-50%, -50%);
+	border: 2px solid #ff1493;
+	border-radius: 50%;
+	box-shadow: 0 0 0 1px var(--background-primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+	.papedian-sonar::before, .papedian-sonar::after {
+		content: "";
+		position: absolute;
+		inset: -2px;
+		border: 2px solid #ff1493;
+		border-radius: 50%;
+		animation: papedian-sonar 1.8s ease-out infinite;
+	}
+	.papedian-sonar::after { animation-delay: -.9s; }
+}
+@keyframes papedian-sonar {
+	from { transform: scale(1); opacity: 1; }
+	to { transform: scale(2.8); opacity: 0; }
+}
+
+.papedian-work {
+	max-width: 960px;
+	margin: 0 auto;
+	padding: 12px 18px 72px;
+	overflow-wrap: anywhere;
+}
+.papedian-work-hint { color: var(--text-muted); font-size: var(--font-ui-small); }
+.papedian-work .setting-item { flex-wrap: wrap; gap: 8px; }
+.papedian-work .setting-item-control { flex-wrap: wrap; max-width: 100%; }
+.papedian-work textarea { max-width: 100%; }

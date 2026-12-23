@@ -50,7 +50,7 @@ export async function materializeReferences(app: App, online: () => boolean, act
 	referenceWrites.add(app);
 	try {
 		await resolveReferences(app, active);
-		const library = new ReferenceLibrary(app, online);
+		const library = new ReferenceLibrary(app, online, active);
 		await library.load();
 		const plans: [TFile, Map<string, RefRow>][] = [];
 		let total = 0;

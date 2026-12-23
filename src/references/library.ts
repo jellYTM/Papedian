@@ -24,7 +24,7 @@ export class ReferenceLibrary {
 	/** Set when Crossref refused or could not answer; no further lookups follow. */
 	stopped?: string;
 
-	constructor(private app: App, private online: () => boolean) {}
+	constructor(private app: App, private online: () => boolean, private active = () => true) {}
 
 	async load() {
 		for (const file of this.app.vault.getMarkdownFiles().filter(isReferenceNote)) {
@@ -72,6 +72,7 @@ export class ReferenceLibrary {
 				if (error instanceof CrossrefUnavailable) this.stopped = error.message;
 			}
 		}
+		if (!this.active()) throw new Error('参考文献の処理を中止しました。');
 		if (existing) {
 			if (work) {
 				const metadata = work;

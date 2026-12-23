@@ -265,6 +265,25 @@ compileFunction(ts.transpileModule(setupSource, {
 	return { TFile, TFolder };
 });
 
+test('setup command follows the actual vault, including templates restored by sync', async () => {
+	const { entries, vault } = fixture();
+	entries.clear();
+	let command;
+	setupModule.registerSetup({ app: { vault }, register() {}, addMenuCommand(c) { command = c; } });
+	assert.equal(command.checkCallback(true), true);
+	assert.equal(entries.size, 0);
+	await setupModule.setupVault(vault);
+	assert.equal(command.checkCallback(true), false);
+	assert.equal(command.checkCallback(false), false);
+	const templateFile = entries.get(metaTemplate);
+	entries.delete(metaTemplate);
+	assert.equal(command.checkCallback(true), true);
+	entries.set(metaTemplate, new TFolder(metaTemplate));
+	assert.equal(command.checkCallback(true), true);
+	entries.set(metaTemplate, templateFile);
+	assert.equal(command.checkCallback(true), false);
+});
+
 test('setup prepares an empty vault for the first import and keeps customized templates on rerun', async () => {
 	const { entries, vault, importer, addFile } = fixture();
 	entries.clear();
@@ -297,4 +316,82 @@ test('setup detects wrong types before writing and resumes after an interrupted 
 	vault.create = create;
 	assert.equal(await setupModule.setupVault(vault), 2);
 	assert.equal(entries.size, 8);
+});
+
+test('inbox opens the imported meta in a new tab before metadata, even if opening fails', async () => {
+	const picker = {};
+	const notices = [];
+	const source = readFileSync(new URL('../src/inbox-picker.ts', import.meta.url), 'utf8');
+	const js = ts.transpileModule(source, {
+		compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
+	}).outputText;
+	compileFunction(js, ['exports', 'require'])(picker, id => id === 'obsidian' ? {
+		FuzzySuggestModal: class { constructor(app) { this.app = app; } setPlaceholder() {} },
+		Notice: class { constructor(message) { notices.push(message); } },
+	} : importerModule);
+	const note = new TFile(meta);
+	const calls = [];
+	const app = { workspace: { getLeaf(mode) {
+		calls.push(mode);
+		return { async openFile(file, options) { calls.push([file, options]); } };
+	} } };
+	const importer = { async run() { return note; } };
+	const modal = new picker.InboxPicker(app, importer, file => calls.push(file));
+	await modal.importPaper(new TFile(original));
+	assert.deepEqual(calls, ['tab', [note, { active: true }], note]);
+	calls.length = 0;
+	app.workspace.getLeaf = () => { throw new Error('tab unavailable'); };
+	await modal.importPaper(new TFile(original));
+	assert.deepEqual(calls, [note]);
+	assert.match(notices.at(-1), /開けませんでした/);
+	importer.run = async () => { throw new Error('import failed'); };
+	await modal.importPaper(new TFile(original));
+	assert.deepEqual(calls, [note]);
+	assert.match(notices.at(-1), /import failed/);
+});
+
+test('the unified inbox command requires an explicit choice before using an open reference', async () => {
+	const buttons = new Map();
+	const picker = {};
+	const content = readFileSync(new URL('../src/inbox-picker.ts', import.meta.url), 'utf8');
+	const js = ts.transpileModule(content, {
+		compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
+	}).outputText;
+	const ref = Object.assign(new TFile('99_refs/(ref)A.md'), { extension: 'md' });
+	const paper = new TFile(original);
+	const metadata = new TFile(meta);
+	const prepare = content => content;
+	const api = {
+		FuzzySuggestModal: class { constructor(app) { this.app = app; } setPlaceholder() {} },
+		Modal: class { titleEl = { setText() {} }; contentEl = { createEl() {} }; open() {} close() {} },
+		Setting: class {
+			addButton(fn) {
+				let label;
+				fn({ setButtonText(s) { label = s; return this; }, setCta() { return this; }, onClick(cb) { buttons.set(label, cb); } });
+				return this;
+			}
+		},
+		Notice: class {},
+	};
+	compileFunction(js, ['exports', 'require'])(picker, id => id === 'obsidian' ? api : {
+		isMetaNote: () => false,
+		prepareReference(app, note, file) {
+			assert.equal(note, ref);
+			assert.equal(file, paper);
+			return prepare;
+		},
+	});
+	const calls = [];
+	const app = { workspace: { getLeaf: () => ({ openFile() {} }) } };
+	const importer = { run(...args) { calls.push(args); return metadata; } };
+	const modal = new picker.InboxPicker(app, importer, () => {}, ref);
+	modal.onChooseItem(paper);
+	assert.equal(calls.length, 0);
+	buttons.get('通常の取り込み')();
+	await new Promise(resolve => setImmediate(resolve));
+	assert.deepEqual(calls[0], [paper, undefined, undefined]);
+	modal.onChooseItem(paper);
+	buttons.get('このノートに紐付ける')();
+	await new Promise(resolve => setImmediate(resolve));
+	assert.deepEqual(calls[1], [paper, undefined, prepare]);
 });

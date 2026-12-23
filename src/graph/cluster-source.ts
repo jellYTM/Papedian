@@ -16,10 +16,6 @@ export function paperLabels(source: ClusterSource, tags: string[], props: Record
 	if (source !== 'author') {
 		const prefix = source === 'mixed' ? '#' : '';
 		for (const topic of resolveTopics(tags, index)) labels.add(prefix + topic);
-		for (const tag of tags) {
-			const raw = tag.replace(/^#/, '');
-			if (!index.tags.has(raw.toLowerCase()) && !/^(cluster|クラスタ)\//i.test(raw)) labels.add(prefix + raw);
-		}
 	}
 	if (source !== 'topics') {
 		const raw = Object.entries(props).find(([key]) => key.toLowerCase() === 'author')?.[1];
@@ -83,10 +79,15 @@ export function members<T extends { id: string }>(app: App, nodes: T[], index: I
 interface Dot { x: number; y: number; getSize?: () => number }
 interface Bounds { left: number; top: number; right: number; bottom: number }
 
-export function paintNodes(ctx: CanvasRenderingContext2D, colors: Map<Dot, string[]>, view: Bounds, nodeScale: number) {
+export function paintNodes(ctx: CanvasRenderingContext2D, colors: Map<Dot, string[]>, view: Bounds, nodeScale: number, rings = false) {
 	const sx = ctx.canvas.width / (view.right - view.left);
 	const sy = ctx.canvas.height / (view.bottom - view.top);
 	if (!Number.isFinite(sx + sy) || sx <= 0 || sy <= 0) return;
+	if (rings) {
+		ctx.save();
+		ctx.setLineDash([]);
+		ctx.lineWidth = 2;
+	}
 	ctx.globalAlpha = 1;
 	for (const [node, palette] of colors) {
 		if (!(node.x >= view.left && node.x <= view.right && node.y >= view.top && node.y <= view.bottom)) continue;
@@ -96,11 +97,17 @@ export function paintNodes(ctx: CanvasRenderingContext2D, colors: Map<Dot, strin
 		if (!Number.isFinite(radius) || radius <= 0) continue;
 		const step = Math.PI * 2 / palette.length;
 		for (let i = 0; i < palette.length; i++) {
-			ctx.fillStyle = palette[i]!;
 			ctx.beginPath();
-			if (palette.length > 1) ctx.moveTo(x, y);
-			ctx.arc(x, y, radius, i * step - Math.PI / 2, (i + 1) * step - Math.PI / 2);
-			ctx.fill();
+			if (!rings && palette.length > 1) ctx.moveTo(x, y);
+			ctx.arc(x, y, rings ? radius / 0.9 + 2 : radius, i * step - Math.PI / 2, (i + 1) * step - Math.PI / 2);
+			if (rings) {
+				ctx.strokeStyle = palette[i]!;
+				ctx.stroke();
+			} else {
+				ctx.fillStyle = palette[i]!;
+				ctx.fill();
+			}
 		}
 	}
+	if (rings) ctx.restore();
 }

@@ -1,4 +1,5 @@
-import { App, Modal, Notice, Setting, TFile } from 'obsidian';
+import { WorkForm } from '../work-form';
+import { App, Notice, Setting, TFile } from 'obsidian';
 import { lookupRecord, PaperMetadata } from './crossref';
 import { normalizeDoi } from './doi';
 import { applyWork, readNoteProperties, storedDoi } from './note';
@@ -9,7 +10,7 @@ function message(error: unknown) {
 	return error instanceof Error ? error.message : String(error);
 }
 
-export class MetadataModal extends Modal {
+export class MetadataModal extends WorkForm {
 	private closed = false;
 	private properties: Record<string, unknown> = {};
 	private originalDoi?: string;
@@ -109,6 +110,7 @@ export class MetadataModal extends Modal {
 			try {
 				const reviewed = editor.review();
 				const count = await applyWork(this.app, this.note, this.originalDoi, reviewed.work, reviewed.corrections);
+				if (this.closed) return;
 				new Notice(count ? `書誌情報を ${count} 項目反映しました。` : '補完できる空欄はありません。');
 				this.close();
 				if (hasReferences) this.showReferences?.(this.note, work.Doi, references);

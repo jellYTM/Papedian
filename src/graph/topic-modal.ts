@@ -1,13 +1,16 @@
-import { Modal, Notice, Setting } from 'obsidian';
+import { mergeAliases } from './tag-aliases';
+import { WorkForm } from '../work-form';
+import { Notice, Setting } from 'obsidian';
 import type Papedian from '../main';
-import { checkedConfig, ClusterConfig, defaultClusters, tagKey, Topic, uid } from './topics';
+import { checkedConfig, ClusterConfig, tagKey, Topic, uid } from './topics';
+import { includeParents, parentOptions, parentPicker } from './parent-tags';
 import { parseTagText, tagText } from './tag-text';
 import { sourceControls } from './source-controls';
 import { pickTagTopics, vaultTags } from './tag-picker';
 
 const split = (s: string) => [...new Set(s.split(/[、,\s]+/).map(v => v.replace(/^#/, '')).filter(Boolean))];
 
-export class TopicModal extends Modal {
+export class TopicModal extends WorkForm {
 	private draft: ClusterConfig;
 	private enabled: boolean;
 	private collapsed = new Set<string>();
@@ -22,10 +25,10 @@ export class TopicModal extends Modal {
 	}
 
 	onOpen() { this.render(); }
-	onClose() { this.closed = true; this.contentEl.empty(); }
+	onClose() { this.closed = true; this.contentEl?.empty(); }
 
 	private render() {
-		this.titleEl.setText('クラスタ管理');
+		this.titleEl.setText('クラスター表示の設定');
 		const el = this.contentEl;
 		el.empty();
 		const c = this.draft;
@@ -38,16 +41,12 @@ export class TopicModal extends Modal {
 		new Setting(el).setName('論文への所属線').addDropdown(d => d.addOptions({
 			off: '非表示', hover: 'マウスを重ねたとき・タップ時', always: '常に表示',
 		}).setValue(c.lines).onChange(v => { c.lines = v as ClusterConfig['lines']; }));
-		if (usesTopics) {
-			toggle('親クラスタ名も表示', c.ancestors, on => { c.ancestors = on; });
-			toggle('表示中の親子を線で結ぶ', c.relations, on => { c.relations = on; });
-		}
 		toggle('ラベルを滑らかに表示', c.fade, on => { c.fade = on; });
 		new Setting(el)
 			.addButton(b => b.setButtonText('共有の最新版を開く').onClick(async () => {
 				try {
 					const latest = await this.plugin.graphFiles?.loadClusters();
-					if (!latest) { new Notice('共有された分類がありません。'); return; }
+					if (!latest) { new Notice('共有されたタグの階層がありません。'); return; }
 					this.draft = latest;
 					if (!this.closed) this.render();
 				} catch (error) { new Notice(String(error)); }
@@ -70,29 +69,23 @@ export class TopicModal extends Modal {
 	}
 
 	private renderTopics(el: HTMLElement, c: ClusterConfig) {
-		new Setting(el).setName('ズーム倍率で階層を切り替える')
-			.addToggle(t => t.setValue(c.auto).onChange(on => { c.auto = on; this.render(); }));
-		if (c.auto) new Setting(el).setName('次の階層を表示する倍率').setDesc('小さい順にカンマで区切ります。')
-			.addText(t => t.setValue(c.thresholds.join(', ')).onChange(v => { c.thresholds = v.split(/[,、]/).map(Number); }));
-		el.createEl('p', { text: c.auto ? '表示する枝にチェック。親を外すとその枝全体が非表示になります。'
-			: '表示する名前にチェック。親を選ぶと子孫の論文もまとめます。' });
-		new Setting(el).setName('既存のタグから分類を作る')
-			.addButton(b => b.setButtonText('タグから追加').setCta().onClick(() => {
-				this.titleEl.setText('既存のタグから分類を作る');
-				pickTagTopics(el, this.tags ??= vaultTags(this.app), c.topics, result => {
-					if (result) {
-						c.topics = result;
-						this.collapsed.clear();
-						new Notice('一覧に追加しました。「グラフに反映」で保存してください。');
-					}
-					this.render();
-				});
-			}));
-		new Setting(el).setName('分類とタグ').setDesc('複数の親は編集で指定。ドラッグで親を変更できます。')
+		el.createEl('p', { text: 'チェックした枝から画面内の論文数に応じてタグを選びます。親と子孫は同時に表示しません。' });
+		const pick = (parent = '') => {
+			this.titleEl.setText(parent ? '子タグを追加' : 'タグを追加');
+			pickTagTopics(el, this.tags ??= vaultTags(this.app), c.topics, result => {
+				if (result) {
+					c.topics = result;
+					this.collapsed.clear();
+					new Notice('一覧に追加しました。「グラフに反映」で保存してください。');
+				}
+				this.render();
+			}, tag => this.edit(undefined, tag), parent);
+		};
+		new Setting(el).setName('タグの階層').setDesc('「子を追加」で既存タグも選べます。ドラッグで親を変更できます。')
 			.addButton(b => b.setButtonText('テキストで編集').onClick(() => {
 				el.empty();
 				this.titleEl.setText('タグの階層を編集');
-				el.createEl('p', { text: '1行に1タグ。半角スペース2個で1階層下げます。複数の親を持つタグはそれぞれの下に書きます。消した行は階層から外れます。表示名の変更には一覧の「編集」を使ってください。' });
+				el.createEl('p', { text: '1行に1タグ。半角スペース2個で1階層下げます。複数の親を持つタグはそれぞれの下に書きます。消した行は階層から外れます。同じ意味のタグは一覧の「編集」で指定します。' });
 				const area = el.createEl('textarea', { cls: 'papedian-tag-text', attr: { rows: '15', placeholder: '行動\n  睡眠\n  遊泳', 'aria-label': 'タグの階層' } });
 				area.value = tagText(c.topics);
 				new Setting(el).addButton(btn => btn.setButtonText('キャンセル').onClick(() => this.render()))
@@ -104,7 +97,7 @@ export class TopicModal extends Modal {
 						} catch (error) { new Notice(String(error)); }
 					}));
 			}))
-			.addButton(b => b.setButtonText('追加').onClick(() => this.edit()));
+			.addButton(b => b.setButtonText('タグを追加').setCta().onClick(() => pick()));
 		const tree = el.createDiv({ cls: 'papedian-topic-tree' });
 		const seen = new Set<string>();
 		const walk = (parent: string, root: HTMLElement) => {
@@ -135,7 +128,7 @@ export class TopicModal extends Modal {
 				box.onchange = () => { t.checked = box.checked; this.render(); };
 				label.createSpan({ text: t.name + (t.parents.length > 1 ? ' ↗' : '') });
 				row.createEl('button', { text: '編集' }).onclick = () => this.edit(t);
-				row.createEl('button', { text: '子を追加' }).onclick = () => this.edit(undefined, t.id);
+				row.createEl('button', { text: '子を追加' }).onclick = () => pick(t.id);
 				if (!duplicate && !this.collapsed.has(t.id) && c.topics.some(child => child.parents.includes(t.id))) {
 					walk(t.id, root.createDiv({ cls: 'papedian-topic-branch' }));
 				}
@@ -144,29 +137,32 @@ export class TopicModal extends Modal {
 		walk('', tree);
 	}
 
-	private replace(topic: Topic) {
-		const topics = [...this.draft.topics];
+	private replace(topic: Topic, options: Topic[] = []) {
+		const topics = includeParents(this.draft.topics, options, topic.parents);
 		const i = topics.findIndex(t => t.id === topic.id);
 		topics[i < 0 ? topics.length : i] = topic;
 		try {
-			checkedConfig({ ...this.draft, thresholds: defaultClusters().thresholds, topics });
+			checkedConfig({ ...this.draft, topics });
 			this.draft.topics = topics;
 			this.render();
 		} catch (error) { new Notice(String(error)); }
 	}
 
-	private edit(original?: Topic, parent?: string) {
-		const t = original ? structuredClone(original) : { id: uid(), name: '', parents: parent ? [parent] : [], tags: [] as string[], checked: true };
+	private edit(original?: Topic, parent?: Topic) {
+		const t = original ? structuredClone(original) : { id: uid(), name: '', parents: parent ? [parent.id] : [], tags: [] as string[], checked: true };
 		const el = this.contentEl;
 		el.empty();
-		this.titleEl.setText(original ? 'クラスタを編集' : 'クラスタを追加');
-		new Setting(el).setName('表示名').setDesc('同名のタグは大文字・小文字を区別せず自動で認識します。')
+		this.titleEl.setText(original ? 'タグを編集' : 'タグを先に作成');
+		if (original) el.createEl('h3', { text: '#' + original.name });
+		else new Setting(el).setName('タグ名').setDesc('このタグをグラフに表示します。')
 			.addText(input => input.setValue(t.name).onChange(v => {
 				t.name = v.trim().replace(/^#/, '').trim();
 				render();
 			}));
-		el.createEl('h4', { text: '親クラスタ（複数選択可）' });
-		const parents = el.createDiv({ cls: 'papedian-topic-picker' });
+		const vault = this.tags ??= vaultTags(this.app);
+		const base = parent ? includeParents(this.draft.topics, [parent], [parent.id]) : this.draft.topics;
+		const options = parentOptions(base, vault, t.id);
+		parentPicker(el, options, t.parents, true);
 		const option = (root: HTMLElement, name: string, values: string[], key: string) => {
 			const label = root.createEl('label');
 			const box = label.createEl('input', { type: 'checkbox' });
@@ -177,15 +173,13 @@ export class TopicModal extends Modal {
 			};
 			label.createSpan({ text: name });
 		};
-		for (const p of this.draft.topics) if (p.id !== t.id) option(parents, p.name, t.parents, p.id);
-		const choices = (this.tags ??= vaultTags(this.app)).map(t => t.tag);
-		el.createEl('h4', { text: 'この分類に含めるタグ' });
-		const automatic = el.createEl('p');
+		const choices = [...new Set([...vault.map(t => t.tag), ...base.filter(v => v.id !== t.id).map(v => v.name)])];
+		el.createEl('h4', { text: '同一に扱うタグ' });
+		el.createEl('p', { text: '和名・英名・学名をまとめます。階層に登録済みの別タグを選ぶと、その親子関係も統合します。ノートのタグは変更しません。' });
 		const search = el.createEl('input', { type: 'search', attr: { placeholder: '既存のタグを検索' } });
 		const tags = el.createDiv({ cls: 'papedian-topic-picker' });
 		const render = () => {
 			tags.empty();
-			automatic.setText(t.name ? '#' + t.name + '（同名で自動認識）' : '表示名を入力すると、同名のタグも認識します。');
 			const q = search.value.replace(/^#/, '').toLowerCase();
 			const matches = [...new Set([...t.tags, ...choices])].filter(tag => tagKey(tag) !== tagKey(t.name) && tag.toLowerCase().includes(q));
 			for (const tag of matches.slice(0, 80)) option(tags, '#' + tag, t.tags, tag);
@@ -194,7 +188,7 @@ export class TopicModal extends Modal {
 		search.oninput = render;
 		render();
 		let extra = '';
-		new Setting(el).setName('タグを手入力').setDesc('カンマ区切り。親だけの分類は空欄で作れます。')
+		new Setting(el).setName('同一に扱うタグを手入力').setDesc('カンマで区切って入力します。例　ミズクラゲ, moon_jellyfish')
 			.addText(input => input.setPlaceholder('睡眠, sleep').onChange(v => { extra = v; }));
 		const actions = new Setting(el).addButton(b => b.setButtonText('戻る').onClick(() => this.render()));
 		if (original) actions.addButton(b => b.setButtonText('削除').setWarning().onClick(() => {
@@ -203,8 +197,22 @@ export class TopicModal extends Modal {
 			this.render();
 		}));
 		actions.addButton(b => b.setButtonText('一覧に戻って確認').setCta().onClick(() => {
-			t.tags = [...new Set([...t.tags, ...split(extra)])];
-			this.replace(t);
+			const tagsToSave = [...new Set([t.name, ...t.tags, ...split(extra)])];
+			const keys = new Set([t.name, ...tagsToSave].map(tagKey));
+			if (options.some(p => t.parents.includes(p.id) && [p.name, ...p.tags].some(v => keys.has(tagKey(v))))) {
+				new Notice('同じタグを親と子の両方には指定できません。');
+				return;
+			}
+			if (this.draft.topics.some(other => other.id !== t.id &&
+				[other.name, ...other.tags].some(v => tagKey(v) === tagKey(t.name)) && tagKey(original?.name ?? '') !== tagKey(t.name))) {
+				new Notice('このタグはすでに階層にあります。一覧から編集してください。');
+				return;
+			}
+			try {
+				const withParents = includeParents(this.draft.topics, options, t.parents);
+				this.draft.topics = mergeAliases(withParents, { ...t, tags: tagsToSave });
+				this.render();
+			} catch (error) { new Notice(String(error)); }
 		}));
 	}
 }

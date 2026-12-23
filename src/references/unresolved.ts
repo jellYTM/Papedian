@@ -1,4 +1,4 @@
-import { cleanPromotedRefs, processCitations } from './cleanup';
+import { cleanPromotedRefs, discoverPromotions, processCitations } from './cleanup';
 import { App, Notice, Plugin, requireApiVersion, TFile } from 'obsidian';
 import { isMetaNote, readNoteProperties } from '../metadata/note';
 import { fileVersion, metaKeys, metaTargets, referenceLink } from './targets';
@@ -44,6 +44,7 @@ export async function resolveReferences(app: App, active = () => true) {
 export function registerReferenceResolution(plugin: Plugin) {
 	let running = false;
 	let pending = false;
+	let indexed = false;
 	let active = true;
 	plugin.register(() => { active = false; });
 	const run = async () => {
@@ -54,6 +55,7 @@ export function registerReferenceResolution(plugin: Plugin) {
 		try {
 			while (pending && active) {
 				pending = false;
+				if (indexed) await discoverPromotions(plugin.app, () => active);
 				const count = await cleanPromotedRefs(plugin.app, () => active);
 				if (count) new Notice('移行済みの引用ノート ' + count + ' 件を保管庫のゴミ箱に移動しました。');
 				await resolveReferences(plugin.app, () => active);
@@ -62,6 +64,6 @@ export function registerReferenceResolution(plugin: Plugin) {
 			new Notice('参考文献リンクを更新できませんでした。' + String(error));
 		} finally { running = false; }
 	};
-	plugin.registerEvent(plugin.app.metadataCache.on('resolved', () => { void run(); }));
+	plugin.registerEvent(plugin.app.metadataCache.on('resolved', () => { indexed = true; void run(); }));
 	plugin.app.workspace.onLayoutReady(() => { void run(); });
 }

@@ -12,14 +12,14 @@ import { YearColorModal } from './year-modal';
 export function registerGraphCommands(plugin: Papedian, show: (modal: Modal) => void) {
 	const { app } = plugin;
 	registerGraphLibrary(plugin, show);
-	registerClusters(plugin, show);
+	registerClusters(plugin);
 	let applying = false;
 	const apply = async (groups: YearGroup[], range?: YearRange) => {
 		if (applying) throw new Error('色分けを適用中です。');
 		applying = true;
 		try {
 			const graph = await graphOptions(app);
-			const base = beforeGraphChange(plugin, graph.current);
+			const base = beforeGraphChange(plugin, graph.current, graph.view);
 			plugin.settings.yearGroups = setGroups({ current: base, apply: options => graph.apply({ ...base, ...options }) },
 				plugin.settings.yearGroups ?? [], groups);
 			if (range) plugin.settings.yearRange = range;
@@ -28,17 +28,17 @@ export function registerGraphCommands(plugin: Papedian, show: (modal: Modal) => 
 	};
 	plugin.addMenuCommand({
 		id: 'color-graph-by-author',
-		name: '【グラフの色分け】著者ごとに色を指定する',
-		callback: () => show(new AuthorColorModal(app, apply)),
+		name: '【グラフの色分け】著者ごとに色を指定',
+		callback: () => plugin.work.open('author-colors', '著者の色分け', () => new AuthorColorModal(app, apply)),
 	});
 	plugin.addMenuCommand({
 		id: 'color-graph-by-year',
-		name: '【グラフの色分け】出版年をグラデーションで示す',
-		callback: () => show(new YearColorModal(app, plugin.settings.yearRange, (groups, range) => apply(groups, range))),
+		name: '【グラフの色分け】出版年をグラデーションで表示',
+		callback: () => plugin.work.open('year-modal', '出版年の色分け', () => new YearColorModal(app, plugin.settings.yearRange, (groups, range) => apply(groups, range))),
 	});
 	plugin.addMenuCommand({
 		id: 'color-graph-by-status',
-		name: '【グラフの色分け】所蔵状況と既読・未読を区別する',
-		callback: () => show(new StatusColorModal(app, apply)),
+		name: '【グラフの色分け】所蔵状況と既読・未読を区別',
+		callback: () => plugin.work.open('status-colors', '所蔵状況の色分け', () => new StatusColorModal(app, apply)),
 	});
 }

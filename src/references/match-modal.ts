@@ -1,4 +1,5 @@
-import { Modal, Notice, Setting } from 'obsidian';
+import { WorkForm } from '../work-form';
+import { Notice, Setting } from 'obsidian';
 import { PagedList } from '../paged-list';
 import { applyMatch, findMatches, MatchGroup } from './match';
 import type { PaperInfo } from './similarity';
@@ -7,7 +8,7 @@ function details(paper: PaperInfo) {
 	return [paper.author, paper.year, paper.journal, paper.doi].filter(Boolean).join(' · ');
 }
 
-export class MatchModal extends Modal {
+export class MatchModal extends WorkForm {
 	private closed = false;
 	private groups: MatchGroup[] = [];
 	private index = 0;
@@ -80,5 +81,5 @@ export class MatchModal extends Modal {
 		}).set(options);
 	}
 
-	onClose() { this.closed = true; this.contentEl.empty(); }
+	onClose() { this.closed = true; this.contentEl?.empty(); }
 }

@@ -1,4 +1,5 @@
-import { App, Modal, Notice, Setting } from 'obsidian';
+import { WorkForm } from '../work-form';
+import { App, Notice, Setting } from 'obsidian';
 import { PagedList } from '../paged-list';
 import { graphPapers, hueColor, paperQuery, YearGroup } from './year-colors';
 
@@ -39,7 +40,8 @@ export function authorPalette(papers: string[][], colors: Map<string, number>): 
 	});
 }
 
-export class AuthorColorModal extends Modal {
+export class AuthorColorModal extends WorkForm {
+	onClose() { this.contentEl?.empty(); }
 	constructor(app: App, private apply: (groups: YearGroup[]) => Promise<void>) { super(app); }
 
 	onOpen() {

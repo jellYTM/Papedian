@@ -8,6 +8,7 @@ import type { YearGroup, YearRange } from './graph/year-colors';
 export interface PapedianSettings {
 	crossrefEnabled: boolean;
 	individualCommands?: boolean;
+	keepReadingListOpen?: boolean;
 	showClusters?: boolean;
 	clusterOverride?: import('./graph/topics').ClusterConfig;
 	lookupCited?: boolean;
@@ -20,6 +21,7 @@ export interface PapedianSettings {
 
 export const DEFAULT_SETTINGS: PapedianSettings = {
 	crossrefEnabled: false,
+	keepReadingListOpen: true,
 };
 
 export class PapedianSettingTab extends PluginSettingTab {
@@ -35,6 +37,14 @@ export class PapedianSettingTab extends PluginSettingTab {
 
 		containerEl.empty();
 
+		new Setting(containerEl).setName('右サイドバーに論文一覧を常に表示')
+			.setDesc('起動時に一覧を開き、タブを閉じても再表示します。ほかのタブへの切り替えやサイドバーの折りたたみはできます。')
+			.addToggle(toggle => toggle.setValue(this.plugin.settings.keepReadingListOpen === true).onChange(async value => {
+				this.plugin.settings.keepReadingListOpen = value;
+				this.plugin.applyReadingListSetting();
+				await this.plugin.saveSettings();
+			}));
+
 		new Setting(containerEl).setName('標準パレットにも個別コマンドを登録')
 			.setDesc('個別のホットキーを使う場合にオンにします。変更はプラグインの再読み込み後に反映されます。')
 			.addToggle(toggle => toggle.setValue(this.plugin.settings.individualCommands === true).onChange(async value => {
@@ -44,7 +54,7 @@ export class PapedianSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Crossref から書誌情報を取得')
-			.setDesc('書誌情報や参考文献を取得するときに論文の DOI を Crossref に送信します。PDF の解析と貼り付け入力は端末内で行います。')
+			.setDesc('書誌情報や参考文献を取得するときに論文の DOI を Crossref に送信します。PDF の解析は端末内で行います。')
 			.addToggle(toggle =>
 				toggle
 					.setValue(this.plugin.settings.crossrefEnabled === true)

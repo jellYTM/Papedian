@@ -105,7 +105,7 @@ export async function applyMatch(app: App, group: MatchGroup, target: PaperInfo,
 					return matchedLine(line, row, source, target);
 				});
 			});
-			if (target.meta && count > before && group.ref.key) {
+			if (count > before && group.ref.key) {
 				queueConfirmedRef(app, group.ref.file, group.ref.key, target.file);
 			}
 		}
