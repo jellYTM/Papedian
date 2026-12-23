@@ -2,6 +2,7 @@ import { Notice, Vault } from 'obsidian';
 import type { GraphSnapshot } from './history';
 import type { PapedianSettings } from '../settings';
 import { parsePreset } from './options';
+import { basePreset } from './base';
 import { checkedConfig, ClusterConfig, uid } from './topics';
 
 type Folder = 'clusters' | 'presets' | 'history' | 'shared';
@@ -105,6 +106,13 @@ export class GraphFiles {
 	async migrate(settings: PapedianSettings) {
 		for (const entry of settings.graphHistory ?? []) await this.save('history', entry, true);
 		for (const entry of settings.graphPresets ?? []) await this.save('presets', entry, true);
+		if (!settings.basePresetInitialized) {
+			const existing = await this.read('presets');
+			if (!existing.some(entry => entry.name === basePreset.name)) {
+				await this.save('presets', basePreset, true);
+			}
+			settings.basePresetInitialized = true;
+		}
 		const legacy = 'papedian-graph.json';
 		const fs = this.vault.adapter;
 		const stat = await fs.stat(legacy);

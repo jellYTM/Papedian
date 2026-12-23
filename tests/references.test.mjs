@@ -1120,7 +1120,7 @@ test('graph files migrate legacy snapshots once, preserve simultaneous saves and
 	const entry = { time: 100, options: { colorGroups: [], search: 'A' }, generated: [] };
 	const legacy = JSON.stringify({ version: 1, ...entry });
 	files.set('papedian-graph.json', legacy);
-	const settings = { graphPresets: [{ ...entry, name: '../名前' }], graphHistory: [entry] };
+	const settings = { graphPresets: [{ ...entry, name: '../名前' }], graphHistory: [entry], basePresetInitialized: true };
 	await a.migrate(settings);
 	await b.migrate(settings);
 	assert.equal(files.size, 4);
@@ -1138,6 +1138,21 @@ test('graph files migrate legacy snapshots once, preserve simultaneous saves and
 	await a.remove(all[0]);
 	assert.equal((await b.read('presets')).length, 2);
 	assert.equal(files.get('papedian-graph.json'), legacy);
+	const fresh = {};
+	await a.migrate(fresh);
+	assert.equal(fresh.basePresetInitialized, true);
+	await b.migrate({});
+	const bases = (await a.read('presets')).filter(item => item.name === 'base');
+	assert.equal(bases.length, 1);
+	assert.equal(bases[0].options.search, '-file:"(translate)" ');
+	assert.equal(bases[0].options.showAttachments, false);
+	assert.equal(bases[0].showClusters, false);
+	await a.remove(bases[0]);
+	await b.migrate(fresh);
+	assert.equal((await b.read('presets')).length, 2);
+	await a.migrate({ graphPresets: [{ ...entry, name: 'base' }] });
+	const preserved = (await b.read('presets')).filter(item => item.name === 'base');
+	assert.deepEqual(preserved.map(item => item.options.search), ['A']);
 	assert.ok([...files.keys()].slice(1).every(path => /^\.custom\/papedian-graph\/\w+\/\d{13}-[a-f0-9]{32}\.json$/.test(path)));
 });
 

@@ -1,6 +1,6 @@
 {
 	"name": "papedian",
-	"version": "0.9.1",
+	"version": "0.9.2",
 	"description": "Organize research papers, retrieve metadata and references by DOI, and explore citation networks in Graph view.",
 	"main": "main.js",
 	"type": "module",

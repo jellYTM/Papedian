@@ -46,8 +46,8 @@ export default class Papedian extends Plugin {
 		if (this.app.vault?.adapter) {
 			const files = new GraphFiles(this.app.vault);
 			try {
+				const migrated = this.settings.graphHistory || this.settings.graphPresets || !this.settings.basePresetInitialized;
 				await files.migrate(this.settings);
-				const migrated = this.settings.graphHistory || this.settings.graphPresets;
 				this.settings.graphHistory = await files.read('history');
 				this.settings.graphPresets = [];
 				this.graphFiles = files;

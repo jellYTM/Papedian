@@ -15,6 +15,7 @@ export interface PapedianSettings {
 	yearGroups?: YearGroup[];
 	yearRange?: YearRange;
 	graphPresets?: GraphSnapshot[];
+	basePresetInitialized?: boolean;
 	graphHistory?: GraphSnapshot[];
 	graphHighlight?: Highlight;
 }
